@@ -1,0 +1,4 @@
+# Copy this file to config.toml for sibling-checkout engine development.
+# config.toml is ignored. Remove it before verifying release builds.
+[patch."https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine"]
+yasomi-engine = { path = "../Yasomi-Image-Search-Engine" }

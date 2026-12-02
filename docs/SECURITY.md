@@ -1,0 +1,13 @@
+# Native client trust boundaries
+
+Provider JSON, URLs, media bytes and backup files are untrusted. External links require HTTPS domains without embedded credentials or local-host names. The shared engine validates and pins public DNS addresses on every media redirect. Thumbnail bodies are capped at 8 MiB; larger viewer bodies at 32 MiB. Decoding runs on workers with 64 MiB allocation and 12,000-pixel source-dimension limits. Thumbnail output and the decoded cache are bounded.
+
+Downloads require both a supported provider policy and a recognized reusable license. A forged imported `download_allowed` flag alone is insufficient. Bodies are capped at 100 MiB, declared lengths and raster signatures are checked, and filenames reject paths/device names. Validated bytes are published from a same-directory staging file using a no-overwrite hard link, with duplicate-name suffixes. The filesystem must support hard links. Files are never executed. Cancellation/failure cleans staging files; an abrupt process or OS crash may leave `.yasomi-*.part` files but not an incomplete final image.
+
+SQLite stores permitted public metadata, non-sensitive preferences, local profile labels and optional search history. Pinterest tokens use Windows Credential Manager, Linux Secret Service or macOS Keychain through the engine. Private boards/Pins stay in memory and clear on navigation, cancellation or account switching. The optional confidential service owns the Pinterest application secret; distributed clients never contain it. Source pages and authorization use the external system browser.
+
+Backups exclude credentials, profile labels, private Pinterest data and authentication-service trust. Imports are bounded to 5 MiB/5000 media records, use typed schemas, validate URLs/providers and merge transactionally without deleting existing media. Existing per-device authentication-service trust is preserved. Preferences exports contain no credential store values.
+
+Networking, storage, filesystem operations and decoding run on Tokio/blocking workers. Search and account operations use cancellation and generation checks to prevent stale updates crossing queries or accounts. GIF/WebP playback has frame, dimension and memory budgets and stops off-view or under reduced-motion/performance preferences.
+
+Dependency audits, native renderer smoke tests, deterministic tests and live API checks are recorded separately. A clean audit does not prove a complete security review. Local data-directory permissions, the OS TLS trust environment and the operating-system credential vault are trusted. Signed update integration, extended low-memory/fuzz testing and clean-platform accessibility remain release work.

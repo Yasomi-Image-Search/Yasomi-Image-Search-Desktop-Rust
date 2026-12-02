@@ -1,0 +1,51 @@
+# Yasomi · Native desktop
+
+The lightweight flagship Yasomi client uses **Rust and Slint exclusively** for its interface. Native workers call the shared Rust engine directly; basic searches need neither a local server nor a Yasomi account. AMOLED black, purple accents and layered panels have an opaque software-rendering fallback.
+
+## Build and launch
+
+Use Rust 1.95 or newer (locally tested with Rust 1.99.1) and a native C++ linker. Windows requires Visual Studio C++ Build Tools. Linux requires fontconfig, X11/Wayland, xkbcommon, OpenGL and Secret Service development libraries; the workflow lists Ubuntu packages.
+
+```sh
+cargo run --locked
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --release
+```
+
+The engine is pinned to a tested Git revision. A sibling checkout is optional; [.cargo/config.example.toml](.cargo/config.example.toml) documents a temporary local override. Do not commit machine-specific paths. The executable is `target/release/yasomi-desktop` (`.exe` on Windows). Intermediate binaries belong here; final packages belong exclusively to the [Installer repository](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Installer).
+
+Set `SLINT_BACKEND=winit-software` for CPU rendering or `SLINT_BACKEND=winit-femtovg` for GPU rendering. The interface contains no WebView, browser runtime, JavaScript frontend or remote script execution.
+
+## Current workflows
+
+- The provider directory is the default screen. Providers have category/status information and independent screens. Pin, favorite, hide and reorder sources, or choose which participate in Hybrid Search. Unsupported native providers open their official website externally.
+- Single-provider and concurrent Hybrid Search use the engine's actual API adapters, independent page cursors, progressive results, cancellation and generation guards. Safe-rated content is the default; unrated archival content stays hidden until explicitly enabled. Excluded tags are persisted locally.
+- The shortest-column masonry grid instantiates only viewport-adjacent cards. Decoded thumbnails are bounded and cached in memory. Responsive columns respect the available width. Scrolling near the bottom requests another provider page; a manual control is also available.
+- The viewer loads bounded larger media on workers, preserves creator/license/source information, and supports zoom, pan through scrollbars, fullscreen, previous/next navigation, source/image URL clipboard actions and local collection saving.
+- Native GIF and animated WebP decoding uses explicit frame playback with pause controls. Playback is limited to 120 frames, 32 MiB decoded frame storage and 2048-pixel dimensions. Hidden viewers release playback, and Performance Mode/reduced motion stop animation.
+- SQLite favorites are searchable. Collections support create, rename, add and open. Local history is searchable; private browsing stops new history writes. A typed JSON backup exports and merges permitted favorite/collection metadata and non-sensitive preferences, preserving existing records. Accounts, tokens, private Pinterest content and authentication-service trust are excluded.
+- The managed download queue has bounded concurrency, progress, cancellation, retry, configurable directory/templates, provider organization, collision handling and history. Only recognized reusable licenses on permitted providers authorize downloads. Staging and no-overwrite publication preserve existing files; downloads are never executed.
+- Appearance, accent, maximum columns, safe filtering, blocklists, private browsing, reduced motion, Performance Mode and download preferences persist and affect behavior. Preferences can be exported/reset without deleting favorites or account credentials.
+- The read-only Pinterest Account Manager connects through an optional trusted confidential OAuth service in the external system browser, stores sessions in the OS vault, switches isolated accounts, refreshes authorization, requests accessible boards/Pins, filters the loaded page and disconnects with confirmation. An approved application and deployed service are still required; no live Pinterest login is claimed. See the [engine setup](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine/blob/main/docs/PINTEREST.md).
+
+## Verification
+
+Deterministic tests cover native image decoding, animation frames, layout bounds, migration preservation, account-content formatting, download path/policy boundaries, typed preferences and transactional backup merging. Native smoke modes use isolated temporary data, not the user's normal database.
+
+```sh
+# Opens a real native window, checks navigation/resizing and exits.
+yasomi-desktop --smoke-test --snapshot home.png
+# Opt-in network workflow: Openverse search, thumbnail/viewer, favorite,
+# collection, permitted download, backup/restore and searchable history.
+yasomi-desktop --live-smoke --snapshot search.png --metrics metrics.json
+```
+
+On Windows, `tools/benchmark.ps1` runs the live workload and samples working set/CPU. [docs/VERIFICATION.md](docs/VERIFICATION.md) records actual commands, results, limitations and the measurements' scope. Offline tests do not establish live API availability. Screenshots in `docs/screenshots` come from the real Slint application.
+
+## Remaining work
+
+This is an active development build. The current result metadata window is bounded to 180 items; refine the query at the bound. Provider-specific retry/presentation controls, cross-source duplicate grouping, advanced supported filters, custom collection covers, image-to-clipboard support, system tray integration, signed update notifications and complete diagnostics/settings are still being expanded. OS reduced-motion discovery and full accessibility/input-device QA need platform validation. Pinterest write actions are disabled until explicit permission escalation and confirmation flows exist. macOS, extended low-memory browsing, GPU utilization and Linux Wayland have not been verified locally.
+
+The [provider matrix](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine/blob/main/PROVIDERS.md) distinguishes working adapters, browser access, credentials and approval. Artwork remains its creators' property. Project code is GPL-3.0-or-later; Slint is used under its GPLv3 option. Preserve the GPL and dependency notices when distributing builds.

@@ -1,0 +1,17 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
+mod accounts;
+mod animation;
+mod app;
+mod downloads;
+mod layout;
+mod models;
+mod storage;
+slint::include_modules!();
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    app::run()
+}

@@ -1,0 +1,622 @@
+use crate::models::Media;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preferences {
+    pub auth_service: String,
+    pub download_directory: String,
+    pub filename_template: String,
+    pub download_concurrency: usize,
+    pub private: bool,
+    pub performance: bool,
+    pub reduced_motion: bool,
+    pub light: bool,
+    pub safe_only: bool,
+    pub columns: i32,
+    pub accent: String,
+    pub blocklist: String,
+    pub pinned: Vec<String>,
+    pub hidden: Vec<String>,
+    pub disabled: Vec<String>,
+    pub order: Vec<String>,
+    pub favorite_providers: Vec<String>,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            auth_service: String::new(),
+            download_directory: String::new(),
+            filename_template: "{provider}-{id}".into(),
+            download_concurrency: 2,
+            private: false,
+            performance: false,
+            reduced_motion: false,
+            light: false,
+            safe_only: true,
+            columns: 0,
+            accent: "#8B5CF6".into(),
+            blocklist: String::new(),
+            pinned: vec![],
+            hidden: vec![],
+            disabled: vec![],
+            order: vec![],
+            favorite_providers: vec![],
+        }
+    }
+}
+impl Preferences {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.auth_service.is_empty() {
+            let origin = crate::models::public_https(&self.auth_service)?;
+            if origin.path() != "/" || origin.query().is_some() || origin.fragment().is_some() {
+                return Err("The trusted authentication service must be an HTTPS origin".into());
+            }
+        }
+        if !(1..=4).contains(&self.download_concurrency)
+            || self.download_directory.len() > 1024
+            || self.filename_template.len() > 120
+            || self.filename_template.trim().is_empty()
+        {
+            return Err("Invalid download preferences".into());
+        }
+        if !(0..=6).contains(&self.columns)
+            || self.accent.len() != 7
+            || !self.accent.starts_with('#')
+            || !self.accent[1..].chars().all(|c| c.is_ascii_hexdigit())
+            || self.blocklist.len() > 12000
+        {
+            return Err("Use a #RRGGBB accent, 0–6 columns and a bounded blocklist".into());
+        }
+        let blocked = self
+            .blocklist
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        if blocked.len() > 100 || blocked.iter().any(|t| t.len() > 128) {
+            return Err("Use at most 100 blocked tags, each at most 128 bytes".into());
+        }
+        Ok(())
+    }
+}
+
+pub fn data_dir() -> Result<PathBuf, String> {
+    if std::env::args().any(|arg| matches!(arg.as_str(), "--smoke-test" | "--live-smoke")) {
+        return Ok(std::env::temp_dir()
+            .join("yasomi-native-smoke")
+            .join(std::process::id().to_string()));
+    }
+    directories::ProjectDirs::from("org", "Yasomi", "Yasomi")
+        .map(|p| p.data_local_dir().to_owned())
+        .ok_or_else(|| "No local application data directory is available".into())
+}
+
+fn connection() -> Result<Connection, String> {
+    let dir = data_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let db = Connection::open(dir.join("desktop.db")).map_err(|e| e.to_string())?;
+    migrate(&db).map_err(|e| e.to_string())?;
+    Ok(db)
+}
+
+fn migrate(db: &Connection) -> rusqlite::Result<()> {
+    let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version > 1 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS favorites(key TEXT PRIMARY KEY,media TEXT NOT NULL); CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS history(query TEXT PRIMARY KEY,used_at TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS collection_items(collection TEXT NOT NULL REFERENCES collections(name) ON UPDATE CASCADE, key TEXT NOT NULL, media TEXT NOT NULL,PRIMARY KEY(collection,key)); CREATE TABLE IF NOT EXISTS downloads(path TEXT PRIMARY KEY,source TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP); PRAGMA user_version=1;")
+}
+
+pub fn add_to_collection(name: &str, media: &Media) -> Result<(), String> {
+    if media.provider == "giphy" {
+        return Err("This provider prohibits local media persistence".into());
+    }
+    let db = connection()?;
+    db.execute(
+        "INSERT OR REPLACE INTO collection_items(collection,key,media) VALUES(?1,?2,?3)",
+        params![
+            name,
+            media.key(),
+            serde_json::to_string(media).map_err(|e| e.to_string())?
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn collection_media(name: &str) -> Result<Vec<Media>, String> {
+    let db = connection()?;
+    let mut stmt = db
+        .prepare("SELECT media FROM collection_items WHERE collection=?1 ORDER BY key")
+        .map_err(|e| e.to_string())?;
+    stmt.query_map([name], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .map(|row| {
+            serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        })
+        .collect()
+}
+
+pub fn rename_collection(old: &str, new: &str) -> Result<(), String> {
+    if new.trim().is_empty() || new.len() > 120 {
+        return Err("Use a collection name between 1 and 120 bytes".into());
+    }
+    let count = connection()?
+        .execute(
+            "UPDATE collections SET name=?2 WHERE name=?1",
+            params![old, new.trim()],
+        )
+        .map_err(|e| e.to_string())?;
+    if count == 0 {
+        return Err("Collection not found".into());
+    }
+    Ok(())
+}
+
+pub fn local_summary(downloads: bool) -> Result<String, String> {
+    let db = connection()?;
+    let mut statement = db
+        .prepare(if downloads {
+            "SELECT path || char(10) || source FROM downloads ORDER BY created_at DESC LIMIT 500"
+        } else {
+            "SELECT name FROM collections ORDER BY name"
+        })
+        .map_err(|e| e.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(if rows.is_empty() {
+        if downloads {
+            "No downloads yet.".into()
+        } else {
+            "No collections yet.".into()
+        }
+    } else {
+        rows.join("\n\n")
+    })
+}
+
+pub fn favorites(filter: &str) -> Result<Vec<Media>, String> {
+    let db = connection()?;
+    let mut statement = db
+        .prepare("SELECT media FROM favorites WHERE instr(lower(media),lower(?1)) > 0 ORDER BY key")
+        .map_err(|e| e.to_string())?;
+    statement
+        .query_map([filter], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .map(|value| {
+            serde_json::from_str(&value.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        })
+        .collect()
+}
+
+pub fn toggle_favorite(media: &Media) -> Result<bool, String> {
+    if media.provider == "giphy" {
+        return Err("This provider prohibits local media persistence".into());
+    }
+    let db = connection()?;
+    if db
+        .execute("DELETE FROM favorites WHERE key=?1", [media.key()])
+        .map_err(|e| e.to_string())?
+        > 0
+    {
+        return Ok(false);
+    }
+    db.execute(
+        "INSERT INTO favorites(key,media) VALUES(?1,?2)",
+        params![
+            media.key(),
+            serde_json::to_string(media).map_err(|e| e.to_string())?
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+pub fn preferences() -> Result<Preferences, String> {
+    let db = connection()?;
+    use rusqlite::OptionalExtension;
+    let json: Option<String> = db
+        .query_row(
+            "SELECT value FROM preferences WHERE key='client'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match json {
+        Some(json) => serde_json::from_str(&json).map_err(|e| e.to_string()),
+        None => Ok(Preferences::default()),
+    }
+}
+
+pub fn save_preferences(preferences: &Preferences) -> Result<(), String> {
+    preferences.validate()?;
+    let db = connection()?;
+    db.execute(
+        "INSERT OR REPLACE INTO preferences(key,value) VALUES('client',?1)",
+        [serde_json::to_string(preferences).map_err(|e| e.to_string())?],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn history(query: Option<&str>) -> Result<(), String> {
+    let db = connection()?;
+    match query {
+        Some(query) => {
+            if query.len() > 512 {
+                return Err("History query exceeds limit".into());
+            }
+            db.execute("INSERT OR REPLACE INTO history(query) VALUES(?1)", [query])
+                .map_err(|e| e.to_string())?;
+            db.execute("DELETE FROM history WHERE query NOT IN (SELECT query FROM history ORDER BY used_at DESC LIMIT 1000)",[]).map_err(|e|e.to_string())?;
+        }
+        None => {
+            db.execute("DELETE FROM history", [])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn create_collection(name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 120 {
+        return Err("Use a collection name between 1 and 120 bytes".into());
+    }
+    connection()?
+        .execute("INSERT INTO collections(name) VALUES(?1)", [name])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn record_download(path: &str, source: &str) -> Result<(), String> {
+    connection()?
+        .execute(
+            "INSERT INTO downloads(path,source) VALUES(?1,?2)",
+            params![path, source],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn account_profiles() -> Result<Vec<yasomi_engine::accounts::AccountProfile>, String> {
+    use rusqlite::OptionalExtension;
+    let json: Option<String> = connection()?
+        .query_row(
+            "SELECT value FROM preferences WHERE key='account-profiles'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match json {
+        Some(json) => serde_json::from_str(&json).map_err(|e| e.to_string()),
+        None => Ok(vec![]),
+    }
+}
+pub fn save_account_profiles(
+    profiles: &[yasomi_engine::accounts::AccountProfile],
+) -> Result<(), String> {
+    connection()?
+        .execute(
+            "INSERT OR REPLACE INTO preferences(key,value) VALUES('account-profiles',?1)",
+            [serde_json::to_string(profiles).map_err(|e| e.to_string())?],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Backup {
+    format_version: u32,
+    preferences: Preferences,
+    favorites: Vec<Media>,
+    collections: Vec<CollectionBackup>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectionBackup {
+    name: String,
+    items: Vec<Media>,
+}
+
+pub fn export_backup() -> Result<String, String> {
+    export_from(&connection()?)
+}
+fn export_from(db: &Connection) -> Result<String, String> {
+    use rusqlite::OptionalExtension;
+    let json: Option<String> = db
+        .query_row(
+            "SELECT value FROM preferences WHERE key='client'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let mut preferences: Preferences = json
+        .map(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
+        .transpose()?
+        .unwrap_or_default();
+    // Trust configuration is intentionally established per device, never imported from a backup.
+    preferences.auth_service.clear();
+    let mut favorites_statement = db
+        .prepare("SELECT media FROM favorites ORDER BY key")
+        .map_err(|e| e.to_string())?;
+    let favorites = favorites_statement
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .map(|s| serde_json::from_str(&s.map_err(|e| e.to_string())?).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<Media>, String>>()?;
+    let mut names_statement = db
+        .prepare("SELECT name FROM collections ORDER BY name")
+        .map_err(|e| e.to_string())?;
+    let names = names_statement
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut collections = Vec::new();
+    for name in names {
+        let mut stmt = db
+            .prepare("SELECT media FROM collection_items WHERE collection=?1 ORDER BY key")
+            .map_err(|e| e.to_string())?;
+        let items = stmt
+            .query_map([&name], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .map(|s| {
+                serde_json::from_str(&s.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+            })
+            .collect::<Result<Vec<Media>, String>>()?;
+        collections.push(CollectionBackup { name, items });
+    }
+    let raw = serde_json::to_string_pretty(&Backup {
+        format_version: 1,
+        preferences,
+        favorites,
+        collections,
+    })
+    .map_err(|e| e.to_string())?;
+    validate_backup(&raw)?;
+    Ok(raw)
+}
+fn validate_backup(raw: &str) -> Result<Backup, String> {
+    if raw.len() > 5 * 1024 * 1024 {
+        return Err("Backup exceeds the 5 MiB metadata limit".into());
+    }
+    let backup: Backup = serde_json::from_str(raw).map_err(|_| "Invalid Yasomi metadata backup")?;
+    if backup.format_version != 1
+        || backup.collections.len() > 500
+        || backup.favorites.len()
+            + backup
+                .collections
+                .iter()
+                .map(|c| c.items.len())
+                .sum::<usize>()
+            > 5000
+    {
+        return Err("Unsupported or oversized metadata backup".into());
+    }
+    backup.preferences.validate()?;
+    let registered = yasomi_engine::providers::registry();
+    for collection in &backup.collections {
+        if collection.name.trim().is_empty() || collection.name.len() > 120 {
+            return Err("Invalid collection name in backup".into());
+        }
+    }
+    for media in backup
+        .favorites
+        .iter()
+        .chain(backup.collections.iter().flat_map(|c| c.items.iter()))
+    {
+        if media.provider == "giphy"
+            || media.provider == "pinterest"
+            || !registered.iter().any(|p| p.id == media.provider)
+            || media.id.is_empty()
+            || media.id.len() > 256
+            || media.title.len() > 8192
+        {
+            return Err("Backup includes unsupported or private provider content".into());
+        }
+        crate::models::public_https(&media.source_url)?;
+        for url in [&media.preview_url, &media.original_url]
+            .into_iter()
+            .flatten()
+        {
+            crate::models::public_https(url)?;
+        }
+    }
+    Ok(backup)
+}
+pub fn restore_backup(raw: &str) -> Result<Preferences, String> {
+    restore_into(&mut connection()?, raw)
+}
+fn restore_into(db: &mut Connection, raw: &str) -> Result<Preferences, String> {
+    let backup = validate_backup(raw)?;
+    use rusqlite::OptionalExtension;
+    let current: Option<String> = db
+        .query_row(
+            "SELECT value FROM preferences WHERE key='client'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let current: Preferences = current
+        .map(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
+        .transpose()?
+        .unwrap_or_default();
+    let mut preferences = backup.preferences;
+    preferences.auth_service = current.auth_service;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    for media in backup.favorites {
+        tx.execute(
+            "INSERT OR IGNORE INTO favorites(key,media) VALUES(?1,?2)",
+            params![
+                media.key(),
+                serde_json::to_string(&media).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for collection in backup.collections {
+        tx.execute(
+            "INSERT OR IGNORE INTO collections(name) VALUES(?1)",
+            [&collection.name],
+        )
+        .map_err(|e| e.to_string())?;
+        for media in collection.items {
+            tx.execute(
+                "INSERT OR IGNORE INTO collection_items(collection,key,media) VALUES(?1,?2,?3)",
+                params![
+                    collection.name,
+                    media.key(),
+                    serde_json::to_string(&media).map_err(|e| e.to_string())?
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO preferences(key,value) VALUES('client',?1)",
+        [serde_json::to_string(&preferences).map_err(|e| e.to_string())?],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(preferences)
+}
+pub fn search_history(query: &str) -> Result<Vec<String>, String> {
+    let db = connection()?;
+    let mut stmt=db.prepare("SELECT query FROM history WHERE instr(lower(query),lower(?1))>0 ORDER BY used_at DESC LIMIT 100").map_err(|e|e.to_string())?;
+    stmt.query_map([query], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn backup_merge_preserves_data_and_never_restores_trust_or_credentials() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        let p = Preferences {
+            auth_service: "https://trusted.example.org".into(),
+            ..Default::default()
+        };
+        db.execute(
+            "INSERT INTO preferences(key,value) VALUES('client',?1)",
+            [serde_json::to_string(&p).unwrap()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO preferences(key,value) VALUES('account-profiles','private-label')",
+            [],
+        )
+        .unwrap();
+        let m = Media {
+            provider: "artic".into(),
+            id: "123".into(),
+            source_url: "https://www.artic.edu/artworks/123".into(),
+            title: "Art".into(),
+            ..Default::default()
+        };
+        db.execute(
+            "INSERT INTO favorites(key,media) VALUES(?1,?2)",
+            params![m.key(), serde_json::to_string(&m).unwrap()],
+        )
+        .unwrap();
+        db.execute("INSERT INTO collections(name) VALUES('Art')", [])
+            .unwrap();
+        db.execute(
+            "INSERT INTO collection_items(collection,key,media) VALUES('Art',?1,?2)",
+            params![m.key(), serde_json::to_string(&m).unwrap()],
+        )
+        .unwrap();
+        let raw = export_from(&db).unwrap();
+        assert!(!raw.contains("trusted.example.org"));
+        assert!(!raw.contains("private-label"));
+        let restored = restore_into(&mut db, &raw).unwrap();
+        assert_eq!(restored.auth_service, p.auth_service);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM favorites", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM collection_items", [], |r| r
+                .get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        let invalid = raw.replace("https://www.artic.edu/artworks/123", "file:///etc/passwd");
+        assert!(restore_into(&mut db, &invalid).is_err());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM favorites", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+    }
+    #[test]
+    fn migration_is_idempotent_and_preserves_data() {
+        let db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        db.execute("INSERT INTO collections(name) VALUES('Art')", [])
+            .unwrap();
+        migrate(&db).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM collections", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    #[test]
+    fn preference_export_is_typed_and_contains_no_credentials() {
+        let p = Preferences {
+            columns: 6,
+            light: true,
+            private: true,
+            pinned: vec!["openverse".into()],
+            ..Default::default()
+        };
+        p.validate().unwrap();
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(!json.contains("token"));
+        let decoded: Preferences = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.columns, 6);
+        assert_eq!(decoded.pinned, p.pinned);
+        assert!(decoded.light && decoded.private);
+        assert!(serde_json::from_str::<Preferences>("{\"access_token\":\"secret\"}").is_err());
+    }
+    #[test]
+    fn invalid_preferences_fail_validation() {
+        let mut p = Preferences {
+            accent: "red".into(),
+            ..Default::default()
+        };
+        assert!(p.validate().is_err());
+        p.accent = "#8B5CF6".into();
+        p.download_concurrency = 0;
+        assert!(p.validate().is_err());
+    }
+    #[test]
+    fn newer_database_is_never_downgraded() {
+        let db = Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "user_version", 99).unwrap();
+        assert!(migrate(&db).is_err());
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
+                .unwrap(),
+            99
+        );
+    }
+}

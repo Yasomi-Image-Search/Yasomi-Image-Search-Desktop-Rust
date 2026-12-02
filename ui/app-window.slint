@@ -1,0 +1,362 @@
+import { LineEdit, ScrollView, ListView, VerticalBox, HorizontalBox, CheckBox, ComboBox } from "std-widgets.slint";
+import { Theme } from "design/theme.slint";
+import { Action, GlassPanel } from "components/controls.slint";
+export struct ProviderCard { id: string, name: string, category: string, status: string, usable: bool }
+export struct MediaCard { index: int, title: string, subtitle: string, thumbnail: image, favorite: bool, px: float, py: float, card-width: float, card-height: float }
+export struct ProviderRow { cards: [ProviderCard] }
+export struct MediaRow { cards: [MediaCard] }
+export struct DownloadCard { index:int, title:string, detail:string, progress:float, active:bool, retryable:bool }
+export component AppWindow inherits Window {
+    title: "Yasomi · Image discovery";
+    icon: @image-url("../assets/logo.png");
+    preferred-width: 1240px; preferred-height: 820px; min-width: 740px; min-height: 580px;
+    background: Theme.background;
+    default-font-family: "Segoe UI";
+    in-out property <int> page: 0;
+    in-out property <string> query;
+    in-out property <string> heading: "Find your next inspiration.";
+    in-out property <string> status: "Choose a source. Follow your curiosity.";
+    in-out property <bool> busy: false;
+    in-out property <bool> private-mode: false;
+    in-out property <bool> performance-mode: false;
+    in-out property <bool> safe-only: true;
+    in-out property <bool> search-enabled: true;
+    in-out property <bool> show-viewer: false;
+    in-out property <bool> animation-available: false;
+    in-out property <bool> animation-playing: true;
+    in-out property <bool> reduced-motion: false;
+    in-out property <bool> light-theme: false;
+    in-out property <int> column-preference: 0;
+    in-out property <string> blocklist;
+    in-out property <string> custom-accent: "#8B5CF6";
+    in-out property <string> download-directory;
+    in-out property <string> filename-template: "{provider}-{id}";
+    in-out property <int> download-concurrency: 2;
+    in property <[DownloadCard]> download-jobs;
+    in-out property <color> accent-color <=> Theme.accent;
+    in-out property <string> selected-provider-id;
+    in-out property <bool> provider-pinned: false;
+    in-out property <bool> provider-hidden: false;
+    in-out property <bool> provider-favorite: false;
+    in-out property <bool> provider-enabled: true;
+    in-out property <string> auth-service;
+    in property <[string]> account-names;
+    in-out property <int> account-index: 0;
+    in-out property <string> account-content: "Connect an account using your trusted, deployed Pinterest OAuth service. Approval and registered redirect URI are required. No confidential secret belongs in this application.";
+    in-out property <string> account-board;
+    in-out property <string> account-filter;
+    in-out property <bool> confirm-disconnect: false;
+    callback connect-account;
+    callback cancel-account;
+    callback switch-account;
+    callback disconnect-account;
+    callback account-request(string);
+    callback filter-account;
+    in-out property <bool> show-hidden: false;
+    in-out property <string> backup-path;
+    in-out property <bool> confirm-restore: false;
+    in property <[string]> history-items;
+    in-out property <bool> can-load-more: false;
+    callback export-backup;
+    callback restore-backup;
+    callback filter-history;
+    callback use-history(string);
+    in-out property <string> category: "All sources";
+    in-out property <string> viewer-title;
+    in-out property <string> viewer-detail;
+    in-out property <image> viewer-image;
+    in-out property <float> zoom: 1;
+    in property <[ProviderRow]> provider-rows;
+    in property <[MediaRow]> media-rows;
+    in property <[MediaCard]> media-cards;
+    in-out property <float> grid-height: 0;
+    out property <float> grid-width: max(100, (root.width - 266px) / 1px);
+    in-out property <float> grid-top: 0;
+    in-out property <float> grid-viewport-height: 400;
+    changed grid-width => { root.reflow(); }
+    changed grid-top => { root.reflow(); }
+    changed grid-viewport-height => { root.reflow(); }
+    out property <int> columns: root.column-preference > 0 ? root.column-preference : (self.width < 1000px ? 2 : 3);
+    changed columns => { root.reflow(); }
+    callback reflow;
+    callback navigate(int);
+    callback select-provider(string);
+    callback open-provider;
+    callback search;
+    callback load-more;
+    callback view(int);
+    callback favorite(int);
+    callback open-source;
+    callback download;
+    callback next-media(int);
+    callback save-settings;
+    callback apply-appearance;
+    callback export-settings;
+    callback reset-settings;
+    callback copy-source;
+    callback copy-image-url;
+    callback toggle-fullscreen;
+    callback cancel-download(int);
+    callback retry-download(int);
+    callback provider-preference(string);
+    callback filter-providers;
+    callback clear-history;
+    callback create-collection(string);
+    callback open-collection(string);
+    callback add-to-collection(string);
+    callback rename-collection(string,string);
+    in-out property <string> collection-name;
+    in-out property <string> new-collection-name;
+    in-out property <string> local-summary;
+    changed performance-mode => { Theme.performance = root.performance-mode || root.reduced-motion; }
+    changed reduced-motion => { Theme.performance = root.performance-mode || root.reduced-motion; }
+    changed light-theme => { Theme.light = root.light-theme; }
+
+    HorizontalLayout {
+        spacing: 0px;
+        Rectangle {
+            width: 190px; background: #080808;
+            VerticalLayout {
+                padding: 18px; spacing: 9px;
+                HorizontalLayout { height: 58px; spacing: 7px;
+                    Image { source: @image-url("../assets/logo.png"); width: 35px; height: 35px; image-fit: contain; }
+                    Text { text: "yasomi"; color: #c4a8ff; font-size: 29px; font-weight: 700; vertical-alignment: center; }
+                }
+                Text { text: "YOUR DISCOVERY SPACE"; color: #70677b; font-size: 9px; height: 24px; }
+                Action { label: "⌂   Discover"; primary: page == 0; activated => { root.navigate(0); } }
+                Action { label: "◇   Hybrid Search"; primary: page == 1; activated => { root.navigate(1); } }
+                Action { label: "♡   Favorites"; primary: page == 2; activated => { root.navigate(2); } }
+                Action { label: "▧   Collections"; primary: page == 3; activated => { root.navigate(3); } }
+                Action { label: "↓   Downloads"; primary: page == 4; activated => { root.navigate(4); } }
+                Action { label: "◷   History"; primary: page == 9; activated => { root.navigate(9); } }
+                Action { label: "◎   Accounts"; primary: page == 5; activated => { root.navigate(5); } }
+                Rectangle { vertical-stretch: 1; }
+                Action { label: "⚙   Settings"; primary: page == 6; activated => { root.navigate(6); } }
+                Text { text: "RUST + SLINT\nLocal by design · v0.1.0"; color: #70677b; font-size: 10px; height: 44px; }
+            }
+        }
+        VerticalLayout {
+            padding: 30px; spacing: 18px;
+            HorizontalLayout {
+                Text { text: root.page == 0 ? "DISCOVER / SOURCES" : "YOUR SPACE / " + root.heading; color: #a78bfa; font-size: 11px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: root.private-mode ? "●  Private session" : (root.safe-only ? "●  Safe search" : "○  Includes unrated media"); color: #a1a1aa; font-size: 11px; }
+            }
+            Text { text: root.heading; color: Theme.text; font-size: 31px; font-weight: 700; height: 45px; }
+            Text { text: root.status; color: Theme.muted; font-size: 13px; wrap: word-wrap; min-height: 32px; }
+            if page == 0 : GlassPanel {
+                height: 122px;
+                HorizontalLayout {
+                    padding: 22px; spacing: 20px;
+                    VerticalLayout {
+                        Text { text: "One thought. Many perspectives."; color: #f5f5f5; font-size: 21px; font-weight: 600; }
+                        Text { text: "Search supported sources together with Hybrid Search."; color: #b6a7c7; font-size: 12px; wrap: word-wrap; }
+                    }
+                    Action { label: "Explore Hybrid  →"; primary: true; min-width: 170px; activated => { root.navigate(1); } }
+                }
+            }
+            if page == 1 || (page == 7 && search-enabled) || page == 2 : HorizontalLayout {
+                spacing: 10px; height: 44px;
+                LineEdit { text <=> root.query; placeholder-text: page == 2 ? "Filter favorites…" : "Search images, artists, ideas…"; accepted => { root.search(); } }
+                Action { label: root.busy ? "Searching…" : "Search  →"; primary: true; activated => { root.search(); } }
+            }
+            if page == 1 || (page == 7 && search-enabled) : CheckBox { text: "Safe-rated images only (unrated results are hidden)"; checked <=> root.safe-only; }
+            if page == 7 && !search-enabled : Action { label: "Open official website ↗"; activated => { root.open-provider(); } }
+            if page == 7 : VerticalLayout { spacing: 6px; HorizontalLayout {
+                Action { label: root.provider-pinned ? "Unpin" : "Pin source"; activated => { root.provider-preference("pin"); } }
+                Action { label: root.provider-favorite ? "♥ Favorited" : "♡ Favorite source"; activated => { root.provider-preference("favorite"); } }
+                Action { label: root.provider-hidden ? "Show source" : "Hide source"; activated => { root.provider-preference("hide"); } }
+            } HorizontalLayout {
+                Action { label: "Move earlier"; activated => { root.provider-preference("earlier"); } }
+                if search-enabled : CheckBox { text: "Include in Hybrid Search"; checked <=> root.provider-enabled; toggled => { root.provider-preference("enable"); } }
+            } }
+            if page == 0 : HorizontalLayout {
+                ComboBox { model: ["All sources", "Inspiration", "Illustrations", "GIFs", "Community", "Wallpapers", "Photography", "Open media"]; current-value <=> root.category; selected(value) => { root.filter-providers(); } }
+                CheckBox { text: "Show hidden sources"; checked <=> root.show-hidden; toggled => { root.filter-providers(); } }
+            }
+            if page == 0 : ScrollView {
+                VerticalLayout {
+                    spacing: 12px;
+                    for row in root.provider-rows : HorizontalLayout {
+                        spacing: 12px; height: 128px;
+                        for item in row.cards : GlassPanel {
+                            horizontal-stretch: 1;
+                            VerticalLayout {
+                                padding: 16px; spacing: 8px;
+                                Text { text: item.name; color: Theme.text; font-size: 17px; font-weight: 600; }
+                                Text { text: item.category; color: Theme.muted; font-size: 11px; }
+                                Text { text: item.status + "   →"; color: item.usable ? #a78bfa : #82778d; font-size: 11px; }
+                            }
+                            TouchArea { clicked => { root.select-provider(item.id); } }
+                            forward-focus: provider-focus;
+                            provider-focus := FocusScope { key-pressed(event) => { if event.text == "\n" || event.text == " " { root.select-provider(item.id); return accept; } return reject; } }
+                            accessible-role: button; accessible-label: item.name + ", " + item.status;
+                        }
+                    }
+                }
+            }
+            if page == 1 || page == 2 || page == 7 || page == 8 : results-scroll := ScrollView {
+                content-height: max(self.visible-height, root.grid-height * 1px);
+                content-width: self.visible-width;
+                changed visible-height => { root.grid-viewport-height = self.visible-height / 1px; }
+                changed content-y => {
+                    root.grid-top = -self.content-y / 1px;
+                    if (root.page == 1 || (root.page == 7 && root.search-enabled)) && root.can-load-more && !root.busy && -self.content-y + self.visible-height >= self.content-height - 260px { root.load-more(); }
+                }
+                    for item in root.media-cards : GlassPanel {
+                            clip: true;
+                            x: item.px * 1px; y: item.py * 1px;
+                            width: item.card-width * 1px; height: item.card-height * 1px;
+                            VerticalLayout {
+                                padding: 8px; spacing: 5px;
+                                Rectangle {
+                                    background: #18141f; border-radius: 12px; min-height: 100px; clip: true;
+                                    Image { source: item.thumbnail; image-fit: contain; width: parent.width; height: parent.height; }
+                                    TouchArea { clicked => { root.view(item.index); } }
+                                }
+                                Text { text: item.title; color: Theme.text; font-size: 12px; overflow: elide; }
+                                HorizontalLayout {
+                                    Text { text: item.subtitle; color: Theme.light ? #5b21b6 : #a78bfa; font-size: 10px; overflow: elide; }
+                                    Action { label: item.favorite ? "♥" : "♡"; min-width: 34px; height: 28px; activated => { root.favorite(item.index); } }
+                                }
+                            }
+                            forward-focus: media-focus;
+                            media-focus := FocusScope { key-pressed(event) => { if event.text == "\n" || event.text == " " { root.view(item.index); return accept; } return reject; } }
+                    }
+            }
+            if page == 1 || (page == 7 && search-enabled) : Action { label: "Load next page"; enabled: root.can-load-more && !root.busy; activated => { root.load-more(); } }
+            if page == 3 : VerticalLayout {
+                HorizontalLayout {
+                    LineEdit { text <=> root.collection-name; placeholder-text: "Collection name"; }
+                    Action { label: "Create collection"; activated => { root.create-collection(root.collection-name); } }
+                    Action { label: "Open collection"; activated => { root.open-collection(root.collection-name); } }
+                }
+                HorizontalLayout {
+                    LineEdit { text <=> root.new-collection-name; placeholder-text: "New name for selected collection"; }
+                    Action { label: "Rename"; activated => { root.rename-collection(root.collection-name,root.new-collection-name); } }
+                }
+                Text { text: "Save inspiration locally. Collections and favorites stay on this device."; color: Theme.muted; wrap: word-wrap; }
+                ScrollView { Text { text: root.local-summary; color: #a78bfa; wrap: word-wrap; } }
+                Rectangle { vertical-stretch: 1; }
+            }
+            if page == 4 : VerticalLayout {
+                ListView { for job in root.download-jobs : GlassPanel {
+                    height: 110px;
+                    VerticalLayout { padding: 12px; spacing: 6px;
+                        Text { text: job.title; color: Theme.text; overflow: elide; }
+                        Text { text: job.detail; color: Theme.muted; overflow: elide; font-size: 11px; }
+                        Rectangle { height: 4px; background: Theme.border; Rectangle { width: parent.width * job.progress; background: Theme.accent; } }
+                        HorizontalLayout {
+                            if job.active : Action { label: "Cancel"; activated => { root.cancel-download(job.index); } }
+                            if job.retryable : Action { label: "Retry"; activated => { root.retry-download(job.index); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                } }
+                ScrollView { max-height: 180px; Text { text: root.local-summary; color: Theme.muted; wrap: word-wrap; } }
+            }
+            if page == 5 : VerticalLayout { spacing: 8px;
+                LineEdit { text <=> root.auth-service; placeholder-text: "Trusted OAuth service: https://auth.your-domain.example"; }
+                HorizontalLayout {
+                    Action { label: "Connect Pinterest"; primary: true; activated => { root.save-settings();root.connect-account(); } }
+                    Action { label: "Cancel connection"; activated => { root.cancel-account(); } }
+                }
+                HorizontalLayout {
+                    ComboBox { model: root.account-names; current-index <=> root.account-index; selected(value) => { root.switch-account(); } }
+                    Action { label: "Switch account"; activated => { root.switch-account(); } }
+                    Action { label: "Disconnect"; enabled: root.confirm-disconnect; activated => { root.disconnect-account();root.confirm-disconnect = false; } }
+                }
+                CheckBox { text: "Confirm removing the selected account from this device"; checked <=> root.confirm-disconnect; }
+                HorizontalLayout {
+                    Action { label: "Accessible boards"; activated => { root.account-request("boards"); } }
+                    Action { label: "Saved Pins"; activated => { root.account-request("pins"); } }
+                    Action { label: "Next page"; activated => { root.account-request("next"); } }
+                }
+                LineEdit { text <=> root.account-board; placeholder-text: "Optional board ID for Pins"; }
+                LineEdit { text <=> root.account-filter; placeholder-text: "Filter loaded account content locally"; edited => { root.filter-account(); } }
+                ScrollView { Text { text: root.account-content; color: Theme.muted; wrap: word-wrap; font-size: 12px; } }
+            }
+            if page == 9 : VerticalLayout {
+                HorizontalLayout {
+                    LineEdit { text <=> root.query; placeholder-text: "Search local history"; edited => { root.filter-history(); } }
+                    Action { label: "Clear history"; activated => { root.clear-history(); } }
+                }
+                Text { text: "Selecting a query returns to sources. Private sessions do not add history."; color: Theme.muted; wrap: word-wrap; }
+                ListView { for query in root.history-items : Action { label: query; activated => { root.use-history(query); } } }
+            }
+            if page == 6 : ScrollView { VerticalLayout {
+                spacing: 16px;
+                CheckBox { text: "Private browsing · do not retain new search history"; checked <=> root.private-mode; toggled => { root.save-settings(); } }
+                CheckBox { text: "Performance Mode · opaque panels and reduced motion"; checked <=> root.performance-mode; toggled => { root.save-settings(); } }
+                CheckBox { text: "Reduced motion"; checked <=> root.reduced-motion; toggled => { root.save-settings(); } }
+                CheckBox { text: "Light appearance"; checked <=> root.light-theme; toggled => { root.save-settings(); } }
+                HorizontalLayout {
+                    LineEdit { text <=> root.custom-accent; placeholder-text: "Accent #RRGGBB"; }
+                    Action { label: "Apply accent"; activated => { root.apply-appearance(); root.save-settings(); } }
+                }
+                Text { text: "Maximum grid columns · 0 uses the responsive automatic layout"; color: Theme.muted; }
+                HorizontalLayout {
+                    Action { label: "Fewer columns"; activated => { root.column-preference = max(0,root.column-preference - 1); root.save-settings(); } }
+                    Text { text: root.column-preference == 0 ? "Automatic" : root.column-preference; color: Theme.text; }
+                    Action { label: "More columns"; activated => { root.column-preference = min(6,root.column-preference + 1); root.save-settings(); } }
+                }
+                LineEdit { text <=> root.blocklist; placeholder-text: "Blocked tags, separated by commas"; accepted => { root.save-settings(); } }
+                Action { label: "Save content preferences"; activated => { root.save-settings(); } }
+                Text { text: "Downloads · concurrency changes apply after restarting the app"; color: Theme.muted; }
+                LineEdit { text <=> root.download-directory; placeholder-text: "Download directory (blank uses system Downloads/Yasomi)"; }
+                LineEdit { text <=> root.filename-template; placeholder-text: "Filename template: {provider}, {id}, {title}"; }
+                HorizontalLayout {
+                    Action { label: "Fewer downloads"; activated => { root.download-concurrency = max(1,root.download-concurrency - 1); root.save-settings(); } }
+                    Text { text: root.download-concurrency; color: Theme.text; }
+                    Action { label: "More downloads"; activated => { root.download-concurrency = min(4,root.download-concurrency + 1); root.save-settings(); } }
+                }
+                HorizontalLayout {
+                    Action { label: "Export preferences"; activated => { root.export-settings(); } }
+                    Action { label: "Reset preferences"; activated => { root.reset-settings(); } }
+                }
+                Text { text: "Local backup · favorites, collections and non-sensitive preferences. Accounts and authentication-service trust are excluded."; color: Theme.muted; wrap: word-wrap; }
+                LineEdit { text <=> root.backup-path; placeholder-text: "Backup file path (blank exports to application data)"; }
+                HorizontalLayout {
+                    Action { label: "Export backup"; activated => { root.export-backup(); } }
+                    Action { label: "Merge backup"; enabled: root.confirm-restore; activated => { root.restore-backup(); root.confirm-restore = false; } }
+                }
+                CheckBox { text: "Confirm merging this backup and restoring its non-sensitive preferences"; checked <=> root.confirm-restore; }
+                Action { label: "Clear search history"; activated => { root.clear-history(); } }
+                Text { text: "Renderer: GPU (FemtoVG), with CPU fallback.\nFor CPU-only rendering, launch with SLINT_BACKEND=winit-software.\nNo telemetry. No Yasomi account. Credentials are never exported.\nGPL-3.0-or-later · Slint GPLv3 · Engine protocol 1"; color: Theme.muted; wrap: word-wrap; font-size: 13px; }
+                Rectangle { vertical-stretch: 1; }
+            } }
+        }
+    }
+    if show-viewer : Rectangle {
+        background: #f5000000;
+        VerticalLayout {
+            padding: 28px; spacing: 12px;
+            HorizontalLayout {
+                Text { text: root.viewer-title; color: #f5f5f5; font-size: 23px; overflow: elide; }
+                Action { label: "Close  ×"; activated => { root.show-viewer = false; root.zoom = 1; } }
+            }
+            ScrollView { Image { source: root.viewer-image; image-fit: contain; width: (root.width - 80px) * root.zoom; height: (root.height - 230px) * root.zoom; } }
+            ScrollView { max-height: 110px; Text { text: root.viewer-detail; color: #bba8cf; wrap: word-wrap; } }
+            HorizontalLayout {
+                LineEdit { text <=> root.collection-name; placeholder-text: "Existing collection name"; }
+                Action { label: "Add to collection"; activated => { root.add-to-collection(root.collection-name); } }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Action { label: "← Previous"; activated => { root.next-media(-1); } }
+                Action { label: "Zoom +"; activated => { root.zoom = min(4, root.zoom + 0.25); } }
+                Action { label: "Zoom −"; activated => { root.zoom = max(0.5, root.zoom - 0.25); } }
+                Action { label: "Full screen"; activated => { root.toggle-fullscreen(); } }
+                Action { label: "Next →"; activated => { root.next-media(1); } }
+            }
+            HorizontalLayout {
+                Action { label: "Source ↗"; activated => { root.open-source(); } }
+                Action { label: "Copy source"; activated => { root.copy-source(); } }
+                Action { label: "Copy image URL"; activated => { root.copy-image-url(); } }
+                Action { label: "Download ↓"; activated => { root.download(); } }
+                if animation-available : Action { label: root.animation-playing ? "Pause" : "Play"; activated => { root.animation-playing = !root.animation-playing; } }
+            }
+        }
+    }
+}
+

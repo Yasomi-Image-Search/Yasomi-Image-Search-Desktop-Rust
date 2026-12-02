@@ -1,0 +1,28 @@
+import { Theme } from "../design/theme.slint";
+export component Action inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    opacity: enabled ? 1 : 0.5;
+    callback activated;
+    min-width: 90px; height: 40px;
+    border-radius: 12px; border-width: 1px;
+    border-color: focus.has-focus ? Theme.accent : (primary ? #9b75f9 : Theme.border);
+    background: touch.has-hover ? Theme.accent.darker(35%) : (primary ? Theme.accent : Theme.surface);
+    animate background { duration: Theme.performance ? 0ms : 130ms; }
+    Text { text: root.label; color: Theme.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.activated(); } }
+    forward-focus: focus;
+    focus := FocusScope {
+        key-pressed(event) => {
+            if root.enabled && (event.text == "\n" || event.text == " ") { root.activated(); return accept; }
+            return reject;
+        }
+    }
+    accessible-role: button;
+    accessible-label: label;
+}
+export component GlassPanel inherits Rectangle {
+    border-radius: 18px; border-width: 1px; border-color: Theme.border;
+    background: Theme.performance || Theme.light ? Theme.surface : @linear-gradient(120deg, #21172b, #101014);
+}

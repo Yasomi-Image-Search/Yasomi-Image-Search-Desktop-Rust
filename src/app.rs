@@ -1,0 +1,1441 @@
+use crate::{
+    AppWindow, MediaCard, ProviderCard, ProviderRow,
+    models::{Media, Provider, SearchResponse, public_https},
+    storage,
+};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+const MAX_RESULTS: usize = 180;
+const MAX_THUMBNAIL_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone)]
+struct Context {
+    ui: slint::Weak<AppWindow>,
+    runtime: Arc<tokio::runtime::Runtime>,
+    media: Arc<Mutex<Vec<Media>>>,
+    providers: Arc<Vec<Provider>>,
+    selected: Arc<Mutex<String>>,
+    generation: Arc<AtomicU64>,
+    next_pages: Arc<Mutex<std::collections::BTreeMap<String, u32>>>,
+    viewer: Arc<Mutex<usize>>,
+    image_slots: Arc<tokio::sync::Semaphore>,
+    engine: yasomi_engine::Engine,
+    cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
+    favorites: Arc<Mutex<std::collections::HashSet<String>>>,
+    thumbnails: Arc<Mutex<std::collections::HashMap<String, Thumbnail>>>,
+    pending_thumbnails: Arc<Mutex<std::collections::HashSet<String>>>,
+    preferences: Arc<Mutex<storage::Preferences>>,
+    downloads: Arc<crate::downloads::Queue>,
+    playback: Arc<Mutex<Option<crate::animation::Playback>>>,
+    metrics: Arc<Mutex<Metrics>>,
+}
+
+#[derive(Default, serde::Serialize)]
+struct Metrics {
+    startup_event_loop_ms: Option<u128>,
+    search_first_response_ms: Option<u128>,
+    search_first_thumbnail_ms: Option<u128>,
+    results: usize,
+    #[serde(skip)]
+    search_started: Option<std::time::Instant>,
+}
+
+#[derive(Clone)]
+struct Thumbnail {
+    width: u32,
+    height: u32,
+    pixels: Arc<Vec<u8>>,
+}
+impl Thumbnail {
+    fn image(&self) -> slint::Image {
+        slint::Image::from_rgba8(
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                &self.pixels,
+                self.width,
+                self.height,
+            ),
+        )
+    }
+}
+
+impl Context {
+    fn persist_preferences(&self) {
+        let context = self.clone();
+        self.runtime.spawn_blocking(move || {
+            let preferences = context.preferences.lock().unwrap();
+            if let Err(error) = storage::save_preferences(&preferences) {
+                context.status(error);
+            }
+        });
+    }
+    fn provider_cards(&self) {
+        let context = self.clone();
+        let _ = self
+            .ui
+            .upgrade_in_event_loop(move |ui| context.provider_cards_now(&ui));
+    }
+    fn provider_cards_now(&self, ui: &AppWindow) {
+        let context = self;
+        let p = context.preferences.lock().unwrap();
+        let category = ui.get_category();
+        let mut providers: Vec<_> = context
+            .providers
+            .iter()
+            .filter(|v| {
+                (ui.get_show_hidden() || !p.hidden.contains(&v.id))
+                    && (category.is_empty()
+                        || category == "All sources"
+                        || v.category == category.as_str())
+            })
+            .collect();
+        providers.sort_by_key(|v| {
+            (
+                !p.pinned.contains(&v.id),
+                p.order
+                    .iter()
+                    .position(|id| id == &v.id)
+                    .unwrap_or(usize::MAX),
+            )
+        });
+        let cards: Vec<_> = providers
+            .into_iter()
+            .map(|v| ProviderCard {
+                id: v.id.clone().into(),
+                name: format!(
+                    "{}{}{}",
+                    if p.pinned.contains(&v.id) { "⌖ " } else { "" },
+                    if p.favorite_providers.contains(&v.id) {
+                        "♥ "
+                    } else {
+                        ""
+                    },
+                    v.name
+                )
+                .into(),
+                category: v.category.clone().into(),
+                status: v.status.clone().into(),
+                usable: v.search,
+            })
+            .collect();
+        let columns = ui.get_columns().max(1) as usize;
+        ui.set_provider_rows(ModelRc::new(VecModel::from(
+            cards
+                .chunks(columns)
+                .map(|row| ProviderRow {
+                    cards: ModelRc::new(VecModel::from(row.to_vec())),
+                })
+                .collect::<Vec<_>>(),
+        )));
+        let selected = context.selected.lock().unwrap();
+        ui.set_provider_pinned(p.pinned.contains(&selected));
+        ui.set_provider_hidden(p.hidden.contains(&selected));
+        ui.set_provider_favorite(p.favorite_providers.contains(&selected));
+        ui.set_provider_enabled(!p.disabled.contains(&selected));
+    }
+    fn status(&self, text: impl Into<String>) {
+        let text = text.into();
+        let _ = self
+            .ui
+            .upgrade_in_event_loop(move |ui| ui.set_status(text.into()));
+    }
+
+    fn render(&self, generation: u64) {
+        let items = self.media.lock().unwrap().clone();
+        let context = self.clone();
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            if context.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let columns = ui.get_columns().max(1) as usize;
+            let (placements, total) = crate::layout::masonry(&items, ui.get_grid_width(), columns);
+            ui.set_grid_height(total);
+            let visible: Vec<_> = placements
+                .into_iter()
+                .filter(|p| {
+                    crate::layout::visible(*p, ui.get_grid_top(), ui.get_grid_viewport_height())
+                })
+                .collect();
+            let visible_keys: std::collections::HashSet<_> =
+                visible.iter().map(|p| items[p.index].key()).collect();
+            let mut cards = Vec::with_capacity(visible.len());
+            let mut cache = context.thumbnails.lock().unwrap();
+            if cache.len() > 64 {
+                cache.retain(|key, _| visible_keys.contains(key));
+            }
+            for p in visible {
+                let media = &items[p.index];
+                let key = media.key();
+                let thumbnail = cache.get(&key).map(Thumbnail::image).unwrap_or_default();
+                cards.push(MediaCard {
+                    index: p.index as i32,
+                    title: media.title.clone().into(),
+                    subtitle: media.provider.clone().into(),
+                    thumbnail,
+                    favorite: context.favorites.lock().unwrap().contains(&key),
+                    px: p.x,
+                    py: p.y,
+                    card_width: p.width,
+                    card_height: p.height,
+                });
+                if !cache.contains_key(&key)
+                    && let Some(url) = media.preview_url.clone()
+                {
+                    context.load_thumbnail(key, url, generation);
+                }
+            }
+            drop(cache);
+            ui.set_media_cards(ModelRc::new(VecModel::from(cards)));
+        });
+    }
+
+    fn load_thumbnail(&self, key: String, url: String, generation: u64) {
+        if !self.pending_thumbnails.lock().unwrap().insert(key.clone()) {
+            return;
+        }
+        let context = self.clone();
+        self.runtime.spawn(async move {
+            let Ok(_permit) = context.image_slots.clone().acquire_owned().await else {
+                return;
+            };
+            if context.generation.load(Ordering::SeqCst) != generation {
+                context.pending_thumbnails.lock().unwrap().remove(&key);
+                return;
+            }
+            let result = async {
+                let cancel = context.cancellation.lock().unwrap().clone();
+                let bytes = fetch_bounded(&url, MAX_THUMBNAIL_BYTES, &cancel).await?;
+                tokio::task::spawn_blocking(move || decode_thumbnail(&bytes))
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            .await;
+            // Failed thumbnails remain pending for this search to avoid a retry loop.
+            if let Ok((width, height, pixels)) = result {
+                {
+                    let mut metrics = context.metrics.lock().unwrap();
+                    if metrics.search_first_thumbnail_ms.is_none() {
+                        metrics.search_first_thumbnail_ms =
+                            metrics.search_started.map(|t| t.elapsed().as_millis());
+                    }
+                }
+                context.thumbnails.lock().unwrap().insert(
+                    key.clone(),
+                    Thumbnail {
+                        width,
+                        height,
+                        pixels: Arc::new(pixels),
+                    },
+                );
+                context.pending_thumbnails.lock().unwrap().remove(&key);
+                context.render(generation);
+            }
+        });
+    }
+
+    fn search(&self, query: String, append: bool, private: bool, safe_only: bool) {
+        if append && self.media.lock().unwrap().len() >= MAX_RESULTS {
+            self.status("Search result limit reached. Refine the query to continue discovery.");
+            return;
+        }
+        {
+            let mut metrics = self.metrics.lock().unwrap();
+            metrics.search_started = Some(std::time::Instant::now());
+            metrics.search_first_response_ms = None;
+            metrics.search_first_thumbnail_ms = None;
+        }
+        if query.trim().is_empty() {
+            self.status("Enter a search term to begin.");
+            return;
+        }
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancellation = yasomi_engine::CancellationToken::new();
+        {
+            let mut active = self.cancellation.lock().unwrap();
+            active.cancel();
+            *active = cancellation.clone();
+        }
+        self.pending_thumbnails.lock().unwrap().clear();
+        if !append {
+            self.next_pages.lock().unwrap().clear();
+            self.media.lock().unwrap().clear();
+        }
+        let _ = self
+            .ui
+            .upgrade_in_event_loop(|ui| ui.set_can_load_more(false));
+        let selected = self.selected.lock().unwrap().clone();
+        let providers: Vec<String> = if selected.is_empty() {
+            self.providers
+                .iter()
+                .filter(|p| p.search && !self.preferences.lock().unwrap().disabled.contains(&p.id))
+                .map(|p| p.id.clone())
+                .collect()
+        } else {
+            vec![selected]
+        };
+        if providers.is_empty() {
+            self.status("No searchable providers are enabled.");
+            return;
+        }
+        let next_pages = self.next_pages.lock().unwrap().clone();
+        let providers: Vec<_> = providers
+            .into_iter()
+            .filter_map(|id| {
+                let page = if append {
+                    next_pages.get(&id).copied()
+                } else {
+                    Some(1)
+                };
+                page.map(|page| (id, page))
+            })
+            .collect();
+        if providers.is_empty() {
+            self.status("No more pages were supplied by these providers.");
+            return;
+        }
+        let context = self.clone();
+        let excluded_tags = self
+            .preferences
+            .lock()
+            .unwrap()
+            .blocklist
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let _ = self.ui.upgrade_in_event_loop(|ui| {
+            ui.set_busy(true);
+            ui.set_status("Searching sources independently…".into());
+        });
+        self.runtime.spawn(async move {
+            if !private {
+                let query = query.clone();
+                let _ = tokio::task::spawn_blocking(move || storage::history(Some(&query))).await;
+            }
+            let mut tasks = tokio::task::JoinSet::new();
+            let slots = Arc::new(tokio::sync::Semaphore::new(4));
+            for (provider, page) in providers {
+                let query = query.clone();
+                let excluded_tags = excluded_tags.clone();
+                let slots = slots.clone();
+                let engine = context.engine.clone();
+                let cancel = cancellation.clone();
+                tasks.spawn(async move {
+                    let _permit = slots.acquire().await.map_err(|e| e.to_string())?;
+                    let request = yasomi_engine::SearchRequest {
+                        protocol_version: 1,
+                        query,
+                        providers: vec![provider.clone()],
+                        page,
+                        safe_only,
+                        excluded_tags,
+                    };
+                    let response = engine
+                        .search(request, cancel)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let response = serde_json::from_value::<SearchResponse>(
+                        serde_json::to_value(response).map_err(|e| e.to_string())?,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok::<_, String>((provider, response))
+                });
+            }
+            let mut errors = Vec::new();
+            while let Some(result) = tasks.join_next().await {
+                if context.generation.load(Ordering::SeqCst) != generation {
+                    tasks.abort_all();
+                    return;
+                }
+                match result {
+                    Ok(Ok((provider, response))) => {
+                        {
+                            let mut metrics = context.metrics.lock().unwrap();
+                            if metrics.search_first_response_ms.is_none() {
+                                metrics.search_first_response_ms =
+                                    metrics.search_started.map(|t| t.elapsed().as_millis());
+                            }
+                        }
+                        if response.errors.is_empty() {
+                            context.next_pages.lock().unwrap().remove(&provider);
+                        }
+                        context
+                            .next_pages
+                            .lock()
+                            .unwrap()
+                            .extend(response.next_pages);
+                        errors.extend(response.errors.iter().map(|e| e.to_string()));
+                        let mut media = context.media.lock().unwrap();
+                        for item in response.results {
+                            if media.len() >= MAX_RESULTS {
+                                break;
+                            }
+                            if !media.iter().any(|m| m.key() == item.key()) {
+                                media.push(item);
+                            }
+                        }
+                        drop(media);
+                        context.render(generation);
+                    }
+                    Ok(Err(error)) => errors.push(error),
+                    Err(error) => errors.push(error.to_string()),
+                }
+            }
+            let count = context.media.lock().unwrap().len();
+            let has_more = count < MAX_RESULTS && !context.next_pages.lock().unwrap().is_empty();
+            context.metrics.lock().unwrap().results = count;
+            if context.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            context.status(if errors.is_empty() {
+                format!("{count} images · Attribution and source links are preserved.")
+            } else {
+                format!("{count} images · {}", errors.join(" · "))
+            });
+            let _ = context.ui.upgrade_in_event_loop(move |ui| {
+                ui.set_busy(false);
+                ui.set_can_load_more(has_more);
+            });
+        });
+    }
+
+    fn view(&self, index: usize) {
+        let Some(media) = self.media.lock().unwrap().get(index).cloned() else {
+            return;
+        };
+        *self.viewer.lock().unwrap() = index;
+        *self.playback.lock().unwrap() = None;
+        let large_url = media.original_url.clone().or(media.preview_url.clone());
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            ui.set_viewer_image(slint::Image::default());
+            ui.set_animation_available(false);
+            ui.set_animation_playing(true);
+            let cards = ui.get_media_cards();
+            for card in cards.iter() {
+                if card.index == index as i32 {
+                    ui.set_viewer_image(card.thumbnail);
+                    break;
+                }
+            }
+            ui.set_viewer_title(media.title.into());
+            ui.set_viewer_detail(
+                format!(
+                    "{} · {} · {}\n{}\n{}",
+                    media.provider,
+                    media.author.as_deref().unwrap_or("Creator not supplied"),
+                    media.license.as_deref().unwrap_or("License unknown"),
+                    media.source_url,
+                    media
+                        .attribution
+                        .as_deref()
+                        .unwrap_or("Attribution details not supplied")
+                )
+                .into(),
+            );
+            ui.set_show_viewer(true);
+        });
+        if let Some(url) = large_url {
+            let context = self.clone();
+            let generation = self.generation.load(Ordering::SeqCst);
+            self.runtime.spawn(async move {
+                let result = async {
+                    let cancel = context.cancellation.lock().unwrap().clone();
+                    let bytes = fetch_bounded(&url, 32 * 1024 * 1024, &cancel).await?;
+                    tokio::task::spawn_blocking(move || {
+                        let still = decode_scaled(&bytes, 2400, 2400)?;
+                        let frames = crate::animation::decode(&bytes);
+                        Ok::<_, String>((still, frames))
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                }
+                .await;
+                if let Ok(((width, height, pixels), frames)) = result {
+                    let _ = context.ui.clone().upgrade_in_event_loop(move |ui| {
+                        if context.generation.load(Ordering::SeqCst) == generation
+                            && *context.viewer.lock().unwrap() == index
+                            && ui.get_show_viewer()
+                        {
+                            ui.set_viewer_image(
+                                Thumbnail {
+                                    width,
+                                    height,
+                                    pixels: Arc::new(pixels),
+                                }
+                                .image(),
+                            );
+                            match frames {
+                                Ok(frames) if frames.len() > 1 => {
+                                    *context.playback.lock().unwrap() =
+                                        Some(crate::animation::Playback {
+                                            frames,
+                                            position: 0,
+                                            deadline: std::time::Instant::now(),
+                                            media_index: index,
+                                            generation,
+                                        });
+                                    ui.set_animation_available(true);
+                                }
+                                Err(e) => ui.set_viewer_detail(
+                                    format!("{}\nStatic preview: {e}", ui.get_viewer_detail())
+                                        .into(),
+                                ),
+                                _ => {}
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    }
+}
+
+async fn fetch_bounded(
+    value: &str,
+    limit: usize,
+    cancel: &yasomi_engine::CancellationToken,
+) -> Result<Vec<u8>, String> {
+    yasomi_engine::network::media_bytes(value, limit, cancel)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn decode_thumbnail(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    decode_scaled(bytes, 360, 420)
+}
+fn decode_scaled(bytes: &[u8], width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(12000);
+    limits.max_image_height = Some(12000);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader
+        .decode()
+        .map_err(|e| e.to_string())?
+        .thumbnail(width, height)
+        .into_rgba8();
+    Ok((image.width(), image.height(), image.into_raw()))
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let boot = std::time::Instant::now();
+    let ui = AppWindow::new()?;
+    let providers: Vec<Provider> = serde_json::from_str(&yasomi_engine::api::providers_json())?;
+    let context = Context {
+        ui: ui.as_weak(),
+        runtime: Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()?,
+        ),
+        media: Arc::default(),
+        providers: Arc::new(providers),
+        selected: Arc::default(),
+        generation: Arc::default(),
+        next_pages: Arc::default(),
+        viewer: Arc::default(),
+        image_slots: Arc::new(tokio::sync::Semaphore::new(4)),
+        engine: yasomi_engine::Engine::new()?,
+        cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
+        favorites: Arc::default(),
+        thumbnails: Arc::default(),
+        pending_thumbnails: Arc::default(),
+        preferences: Arc::default(),
+        downloads: crate::downloads::Queue::new(ui.as_weak()),
+        playback: Arc::default(),
+        metrics: Arc::default(),
+    };
+    let account_manager = crate::accounts::Manager::bind(&ui, context.runtime.handle().clone());
+    let metrics = context.metrics.clone();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        metrics.lock().unwrap().startup_event_loop_ms = Some(boot.elapsed().as_millis())
+    });
+    context.provider_cards_now(&ui);
+    let ctx = context.clone();
+    ui.on_reflow(move || {
+        if ctx.ui.upgrade().is_some() {
+            ctx.provider_cards();
+            ctx.render(ctx.generation.load(Ordering::SeqCst));
+        }
+    });
+    let ctx = context.clone();
+    context.runtime.spawn(async move {
+        if let Ok(Ok(items)) = tokio::task::spawn_blocking(|| storage::favorites("")).await {
+            *ctx.favorites.lock().unwrap() = items.into_iter().map(|media| media.key()).collect();
+        }
+        if let Ok(Ok(preferences)) = tokio::task::spawn_blocking(storage::preferences).await {
+            *ctx.preferences.lock().unwrap() = preferences.clone();
+            let _ = ctx.ui.upgrade_in_event_loop(move |ui| {
+                apply_preferences(&ui, &preferences);
+            });
+            ctx.provider_cards();
+        }
+    });
+    let ctx = context.clone();
+    ui.on_navigate(move |page| {
+        if page != 5 {
+            account_manager.clear();
+        }
+        ctx.generation.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut cancel = ctx.cancellation.lock().unwrap();
+            cancel.cancel();
+            *cancel = yasomi_engine::CancellationToken::new();
+        }
+        ctx.pending_thumbnails.lock().unwrap().clear();
+        if let Some(ui) = ctx.ui.upgrade() {
+            ui.set_page(page);
+            ui.set_busy(false);
+            ui.set_can_load_more(false);
+            ui.set_show_viewer(false);
+            ui.set_heading(
+                match page {
+                    0 => "Find your next inspiration.",
+                    1 => "Hybrid Search",
+                    2 => "Your favorites",
+                    3 => "Collections",
+                    4 => "Downloads",
+                    5 => "Account Manager",
+                    9 => "Search history",
+                    _ => "Make it yours.",
+                }
+                .into(),
+            );
+            ui.set_status(
+                match page {
+                    0 => "Choose a source. Follow your curiosity.",
+                    1 => "Search enabled public APIs together. Each source responds independently.",
+                    2 => "Inspiration, kept on this device.",
+                    _ => "Your data stays local.",
+                }
+                .into(),
+            );
+        }
+        if page == 1 {
+            ctx.selected.lock().unwrap().clear();
+            ctx.media.lock().unwrap().clear();
+            ctx.render(ctx.generation.load(Ordering::SeqCst));
+        }
+        if page == 2 {
+            load_favorites(&ctx, String::new());
+        }
+        if page == 3 || page == 4 {
+            refresh_summary(&ctx, page == 4);
+        }
+        if page == 9 {
+            refresh_history(&ctx, String::new());
+        }
+    });
+    let ctx = context.clone();
+    ui.on_select_provider(move |id| {
+        if let Some(provider) = ctx.providers.iter().find(|p| p.id == id.as_str()) {
+            *ctx.selected.lock().unwrap() = provider.id.clone();
+            {
+                let mut cancel = ctx.cancellation.lock().unwrap();
+                cancel.cancel();
+                *cancel = yasomi_engine::CancellationToken::new();
+            }
+            ctx.pending_thumbnails.lock().unwrap().clear();
+            ctx.generation.fetch_add(1, Ordering::SeqCst);
+            ctx.media.lock().unwrap().clear();
+            if let Some(ui) = ctx.ui.upgrade() {
+                ui.set_page(7);
+                ui.set_search_enabled(provider.search);
+                ui.set_heading(provider.name.clone().into());
+                ui.set_status(format!("{} · {}", provider.category, provider.status).into());
+                ui.set_media_rows(ModelRc::default());
+                ui.set_media_cards(ModelRc::default());
+                ui.set_selected_provider_id(provider.id.clone().into());
+                ui.set_busy(false);
+            }
+            ctx.provider_cards();
+            if !provider.search {
+                ctx.status(format!(
+                    "{}: {}. Search is unavailable; open the official website in your browser: {}",
+                    provider.name, provider.status, provider.homepage
+                ));
+            }
+        }
+    });
+    let ctx = context.clone();
+    ui.on_open_provider(move || {
+        let selected = ctx.selected.lock().unwrap().clone();
+        if let Some(provider) = ctx.providers.iter().find(|p| p.id == selected) {
+            match public_https(&provider.homepage) {
+                Ok(url) => {
+                    let ctx = ctx.clone();
+                    ctx.clone().runtime.spawn_blocking(move || {
+                        if let Err(error) = open::that(url.as_str()) {
+                            ctx.status(error.to_string());
+                        }
+                    });
+                }
+                Err(error) => ctx.status(error),
+            }
+        }
+    });
+    let ctx = context.clone();
+    ui.on_search(move || {
+        if let Some(ui) = ctx.ui.upgrade() {
+            if ui.get_page() == 2 {
+                load_favorites(&ctx, ui.get_query().to_string());
+            } else {
+                ctx.search(
+                    ui.get_query().to_string(),
+                    false,
+                    ui.get_private_mode(),
+                    ui.get_safe_only(),
+                );
+            }
+        }
+    });
+    let ctx = context.clone();
+    ui.on_load_more(move || {
+        if let Some(ui) = ctx.ui.upgrade()
+            && matches!(ui.get_page(), 1 | 7)
+            && !ui.get_busy()
+        {
+            ctx.search(
+                ui.get_query().to_string(),
+                true,
+                ui.get_private_mode(),
+                ui.get_safe_only(),
+            );
+        }
+    });
+    let ctx = context.clone();
+    ui.on_view(move |index| ctx.view(index.max(0) as usize));
+    let ctx = context.clone();
+    ui.on_next_media(move |direction| {
+        let len = ctx.media.lock().unwrap().len();
+        if len > 0 {
+            let index =
+                (*ctx.viewer.lock().unwrap() as i32 + direction).rem_euclid(len as i32) as usize;
+            ctx.view(index);
+        }
+    });
+    let ctx = context.clone();
+    ui.on_favorite(move |index| {
+        let Some(media) = ctx
+            .media
+            .lock()
+            .unwrap()
+            .get(index.max(0) as usize)
+            .cloned()
+        else {
+            return;
+        };
+        let ctx = ctx.clone();
+        let generation = ctx.generation.load(Ordering::SeqCst);
+        let key = media.key();
+        ctx.clone().runtime.spawn(async move {
+            let result =
+                tokio::task::spawn_blocking(move || storage::toggle_favorite(&media)).await;
+            match result {
+                Ok(Ok(saved)) => {
+                    if saved {
+                        ctx.favorites.lock().unwrap().insert(key);
+                    } else {
+                        ctx.favorites.lock().unwrap().remove(&key);
+                    }
+                    ctx.status(if saved {
+                        "Added to local favorites"
+                    } else {
+                        "Removed from favorites"
+                    });
+                    ctx.render(generation);
+                }
+                _ => ctx.status("Could not update favorites"),
+            };
+        });
+    });
+    let ctx = context.clone();
+    ui.on_open_source(move || {
+        let media = ctx
+            .media
+            .lock()
+            .unwrap()
+            .get(*ctx.viewer.lock().unwrap())
+            .cloned();
+        if let Some(media) = media {
+            match public_https(&media.source_url) {
+                Ok(url) => {
+                    let ctx = ctx.clone();
+                    ctx.clone().runtime.spawn_blocking(move || {
+                        if let Err(error) = open::that(url.as_str()) {
+                            ctx.status(error.to_string());
+                        }
+                    });
+                }
+                Err(error) => ctx.status(error),
+            }
+        }
+    });
+    let ctx = context.clone();
+    ui.on_download(move || download(&ctx));
+    let ctx = context.clone();
+    ui.on_save_settings(move || {
+        if let Some(ui) = ctx.ui.upgrade() {
+            let mut preferences = ctx.preferences.lock().unwrap();
+            preferences.private = ui.get_private_mode();
+            preferences.performance = ui.get_performance_mode();
+            preferences.reduced_motion = ui.get_reduced_motion();
+            preferences.light = ui.get_light_theme();
+            preferences.columns = ui.get_column_preference();
+            preferences.safe_only = ui.get_safe_only();
+            preferences.blocklist = ui.get_blocklist().to_string();
+            preferences.accent = ui.get_custom_accent().to_string();
+            preferences.download_directory = ui.get_download_directory().to_string();
+            preferences.filename_template = ui.get_filename_template().to_string();
+            preferences.download_concurrency = ui.get_download_concurrency().max(1) as usize;
+            preferences.auth_service = ui.get_auth_service().to_string();
+            if let Err(error) = preferences.validate() {
+                ctx.status(error);
+                return;
+            }
+            drop(preferences);
+            ctx.persist_preferences();
+        }
+    });
+    let ctx = context.clone();
+    ui.on_apply_appearance(move || {
+        if let Some(ui) = ctx.ui.upgrade() {
+            if let Some(color) = parse_accent(&ui.get_custom_accent()) {
+                ui.set_accent_color(color);
+            } else {
+                ctx.status("Accent colors must use #RRGGBB.");
+            }
+        }
+    });
+    let ctx = context.clone();
+    ui.on_reset_settings(move || {
+        let p = storage::Preferences::default();
+        *ctx.preferences.lock().unwrap() = p.clone();
+        if let Some(ui) = ctx.ui.upgrade() {
+            apply_preferences(&ui, &p);
+        }
+        ctx.persist_preferences();
+        ctx.provider_cards();
+        ctx.status("Preferences reset. Favorites and collections were preserved.");
+    });
+    let ctx = context.clone();
+    ui.on_export_settings(move || {
+        let ctx = ctx.clone();
+        ctx.clone().runtime.spawn_blocking(move || {
+            let result = (|| {
+                let p = ctx.preferences.lock().unwrap().clone();
+                let path = storage::data_dir()?.join("preferences-export.json");
+                std::fs::write(
+                    &path,
+                    serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?,
+                )
+                .map_err(|e| e.to_string())?;
+                Ok::<_, String>(path)
+            })();
+            match result {
+                Ok(path) => ctx.status(format!(
+                    "Exported non-sensitive preferences to {}",
+                    path.display()
+                )),
+                Err(e) => ctx.status(e),
+            }
+        });
+    });
+    let ctx = context.clone();
+    ui.on_filter_providers(move || ctx.provider_cards());
+    let ctx = context.clone();
+    ui.on_filter_history(move || {
+        if let Some(ui) = ctx.ui.upgrade() {
+            refresh_history(&ctx, ui.get_query().to_string());
+        }
+    });
+    let ctx = context.clone();
+    ui.on_use_history(move |query| {
+        if let Some(ui) = ctx.ui.upgrade() {
+            ui.set_query(query);
+            ui.invoke_navigate(0);
+            ctx.status("Choose a source to run the selected history query.");
+        }
+    });
+    let ctx = context.clone();
+    ui.on_export_backup(move || {
+        let path = ctx
+            .ui
+            .upgrade()
+            .map(|ui| ui.get_backup_path().to_string())
+            .unwrap_or_default();
+        let ctx = ctx.clone();
+        ctx.clone().runtime.spawn_blocking(move || {
+            let result = (|| {
+                let path = if path.trim().is_empty() {
+                    storage::data_dir()?.join("yasomi-backup.json")
+                } else {
+                    std::path::PathBuf::from(path)
+                };
+                let raw = storage::export_backup()?;
+                let mut file = std::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&path)
+                    .map_err(|e| {
+                        format!("Could not create backup (existing files are preserved): {e}")
+                    })?;
+                use std::io::Write;
+                file.write_all(raw.as_bytes()).map_err(|e| e.to_string())?;
+                file.sync_all().map_err(|e| e.to_string())?;
+                Ok::<_, String>(path)
+            })();
+            match result {
+                Ok(path) => ctx.status(format!("Backup exported to {}", path.display())),
+                Err(e) => ctx.status(e),
+            }
+        });
+    });
+    let ctx = context.clone();
+    ui.on_restore_backup(move || {
+        let path = ctx
+            .ui
+            .upgrade()
+            .map(|ui| ui.get_backup_path().to_string())
+            .unwrap_or_default();
+        let ctx = ctx.clone();
+        ctx.clone().runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                if path.trim().is_empty() {
+                    return Err("Enter the backup file path before merging".into());
+                }
+                let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+                let mut raw = String::new();
+                use std::io::Read;
+                file.take(5 * 1024 * 1024 + 1)
+                    .read_to_string(&mut raw)
+                    .map_err(|_| "Backup is not readable UTF-8 metadata")?;
+                storage::restore_backup(&raw)
+            })
+            .await;
+            match result {
+                Ok(Ok(preferences)) => {
+                    *ctx.preferences.lock().unwrap() = preferences.clone();
+                    let _ = ctx
+                        .ui
+                        .upgrade_in_event_loop(move |ui| apply_preferences(&ui, &preferences));
+                    if let Ok(Ok(items)) =
+                        tokio::task::spawn_blocking(|| storage::favorites("")).await
+                    {
+                        *ctx.favorites.lock().unwrap() =
+                            items.into_iter().map(|m| m.key()).collect();
+                    }
+                    ctx.provider_cards();
+                    ctx.status(
+                        "Backup merged. Existing media and account credentials were preserved.",
+                    );
+                }
+                Ok(Err(e)) => ctx.status(e),
+                Err(_) => ctx.status("Backup worker stopped"),
+            }
+        });
+    });
+    let ctx = context.clone();
+    ui.on_provider_preference(move |action| {
+        let selected = ctx.selected.lock().unwrap().clone();
+        if selected.is_empty() {
+            return;
+        }
+        let mut p = ctx.preferences.lock().unwrap();
+        match action.as_str() {
+            "pin" => toggle(&mut p.pinned, &selected),
+            "favorite" => toggle(&mut p.favorite_providers, &selected),
+            "hide" => toggle(&mut p.hidden, &selected),
+            "enable" => toggle(&mut p.disabled, &selected),
+            "earlier" => {
+                if p.order.is_empty() {
+                    p.order = ctx.providers.iter().map(|p| p.id.clone()).collect();
+                }
+                if let Some(index) = p.order.iter().position(|id| id == &selected)
+                    && index > 0
+                {
+                    p.order.swap(index, index - 1);
+                }
+            }
+            _ => return,
+        }
+        drop(p);
+        ctx.persist_preferences();
+        ctx.provider_cards();
+    });
+    for (image_url, register) in [(false, 0), (true, 1)] {
+        let ctx = context.clone();
+        let callback = move || {
+            let selected = *ctx.viewer.lock().unwrap();
+            let media = ctx.media.lock().unwrap().get(selected).cloned();
+            if let Some(media) = media {
+                let value = if image_url {
+                    media.original_url.or(media.preview_url)
+                } else {
+                    Some(media.source_url)
+                };
+                if let Some(value) = value {
+                    let ctx = ctx.clone();
+                    ctx.clone().runtime.spawn_blocking(move || {
+                        let result = arboard::Clipboard::new().and_then(|mut c| c.set_text(value));
+                        match result {
+                            Ok(()) => ctx.status("Link copied to clipboard"),
+                            Err(e) => ctx.status(format!("Clipboard unavailable: {e}")),
+                        }
+                    });
+                }
+            }
+        };
+        if register == 0 {
+            ui.on_copy_source(callback);
+        } else {
+            ui.on_copy_image_url(callback);
+        }
+    }
+    let weak = ui.as_weak();
+    ui.on_toggle_fullscreen(move || {
+        if let Some(ui) = weak.upgrade() {
+            let window = ui.window();
+            window.set_fullscreen(!window.is_fullscreen());
+        }
+    });
+    let ctx = context.clone();
+    ui.on_cancel_download(move |index| ctx.downloads.cancel(index.max(0) as usize));
+    let ctx = context.clone();
+    ui.on_retry_download(move |index| {
+        ctx.downloads.retry(
+            index.max(0) as usize,
+            ctx.preferences.lock().unwrap().clone(),
+            ctx.runtime.handle(),
+        )
+    });
+    let ctx = context.clone();
+    ui.on_clear_history(move || {
+        let ctx = ctx.clone();
+        ctx.clone()
+            .runtime
+            .spawn_blocking(move || match storage::history(None) {
+                Ok(()) => {
+                    ctx.status("Search history cleared.");
+                    refresh_history(&ctx, String::new());
+                }
+                Err(error) => ctx.status(error),
+            });
+    });
+    let ctx = context.clone();
+    ui.on_create_collection(move |name| {
+        let ctx = ctx.clone();
+        ctx.clone()
+            .runtime
+            .spawn_blocking(move || match storage::create_collection(&name) {
+                Ok(()) => {
+                    ctx.status(format!("Created collection: {name}"));
+                    refresh_summary(&ctx, false);
+                }
+                Err(error) => ctx.status(error),
+            });
+    });
+    let ctx = context.clone();
+    ui.on_open_collection(move |name| {
+        let ctx = ctx.clone();
+        ctx.clone()
+            .runtime
+            .spawn_blocking(move || match storage::collection_media(&name) {
+                Ok(media) => {
+                    *ctx.media.lock().unwrap() = media;
+                    let title = name.to_string();
+                    let _ = ctx.ui.upgrade_in_event_loop(move |ui| {
+                        ui.set_page(8);
+                        ui.set_heading(title.into());
+                    });
+                    ctx.render(ctx.generation.load(Ordering::SeqCst));
+                }
+                Err(error) => ctx.status(error),
+            });
+    });
+    let ctx = context.clone();
+    ui.on_add_to_collection(move |name| {
+        let Some(media) = ctx
+            .media
+            .lock()
+            .unwrap()
+            .get(*ctx.viewer.lock().unwrap())
+            .cloned()
+        else {
+            return;
+        };
+        let ctx = ctx.clone();
+        ctx.clone().runtime.spawn_blocking(move || {
+            match storage::add_to_collection(&name, &media) {
+                Ok(()) => ctx.status(format!("Added to collection: {name}")),
+                Err(error) => ctx.status(error),
+            }
+        });
+    });
+    let ctx = context.clone();
+    ui.on_rename_collection(move |old, new| {
+        let ctx = ctx.clone();
+        ctx.clone()
+            .runtime
+            .spawn_blocking(move || match storage::rename_collection(&old, &new) {
+                Ok(()) => {
+                    ctx.status(format!("Renamed collection to {new}"));
+                    refresh_summary(&ctx, false);
+                }
+                Err(error) => ctx.status(error),
+            });
+    });
+    if std::env::args().any(|arg| arg == "--smoke-test") {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(800), move || {
+            if let Some(ui) = weak.upgrade() {
+                assert!(
+                    ui.get_provider_rows().row_count() > 0,
+                    "provider directory empty; category={}",
+                    ui.get_category()
+                );
+                ui.set_column_preference(0);
+                ui.invoke_navigate(1);
+                assert_eq!(ui.get_page(), 1);
+                ui.invoke_select_provider("nasa".into());
+                assert_eq!(ui.get_page(), 7);
+                assert_eq!(ui.get_heading(), "NASA Image and Video Library");
+                ui.invoke_navigate(6);
+                assert_eq!(ui.get_page(), 6);
+                ui.set_performance_mode(true);
+                ui.window().set_size(slint::LogicalSize::new(900., 620.));
+                let weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(200), move || {
+                    if let Some(ui) = weak.upgrade() {
+                        assert_eq!(ui.get_columns(), 2);
+                        ui.invoke_navigate(0);
+                        assert_eq!(ui.get_page(), 0);
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path).expect("native smoke snapshot");
+                        }
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
+                });
+            }
+        });
+    }
+    let live_timer = slint::Timer::default();
+    if std::env::args().any(|arg| arg == "--live-smoke") {
+        context.preferences.lock().unwrap().download_directory = storage::data_dir()?
+            .join("downloads")
+            .to_string_lossy()
+            .to_string();
+        let ctx = context.clone();
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(100), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_select_provider("openverse".into());
+                ui.set_query("moon".into());
+                ui.invoke_search();
+            }
+        });
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        live_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(150),
+            move || {
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(55),
+                    "native live smoke timed out: {}",
+                    ui.get_status()
+                );
+                if phase.get() == 0
+                    && !ui.get_busy()
+                    && ui
+                        .get_media_cards()
+                        .iter()
+                        .any(|c| c.thumbnail.size().width > 0)
+                {
+                    assert!(!ctx.media.lock().unwrap().is_empty());
+                    if let Some(path) = snapshot_argument() {
+                        save_snapshot(&ui, &path).expect("live native search screenshot");
+                    }
+                    ui.invoke_view(0);
+                    phase.set(1);
+                } else if phase.get() == 1 && ui.get_show_viewer() {
+                    ui.invoke_favorite(0);
+                    phase.set(2);
+                } else if phase.get() == 2 && !ctx.favorites.lock().unwrap().is_empty() {
+                    ui.set_show_viewer(false);
+                    ui.invoke_navigate(2);
+                    phase.set(3);
+                } else if phase.get() == 3 && !ctx.media.lock().unwrap().is_empty() {
+                    assert_eq!(ui.get_page(), 2);
+                    ui.invoke_navigate(3);
+                    ui.invoke_create_collection("Smoke gallery".into());
+                    phase.set(4);
+                } else if phase.get() == 4 && ui.get_local_summary().contains("Smoke gallery") {
+                    ui.invoke_add_to_collection("Smoke gallery".into());
+                    phase.set(5);
+                } else if phase.get() == 5 && ui.get_status().starts_with("Added to collection:") {
+                    ui.invoke_open_collection("Smoke gallery".into());
+                    phase.set(6);
+                } else if phase.get() == 6
+                    && ui.get_page() == 8
+                    && !ctx.media.lock().unwrap().is_empty()
+                {
+                    ui.invoke_download();
+                    ui.invoke_navigate(4);
+                    phase.set(7);
+                } else if phase.get() == 7 {
+                    assert!(
+                        ctx.downloads.failure().is_none(),
+                        "download failed: {:?}",
+                        ctx.downloads.failure()
+                    );
+                    if !ctx.downloads.completed() {
+                        return;
+                    }
+                    assert!(ui.get_download_jobs().row_count() > 0);
+                    ui.set_backup_path(
+                        storage::data_dir()
+                            .unwrap()
+                            .join("smoke-backup.json")
+                            .to_string_lossy()
+                            .to_string()
+                            .into(),
+                    );
+                    ui.invoke_export_backup();
+                    phase.set(8);
+                } else if phase.get() == 8 && ui.get_status().starts_with("Backup exported to ") {
+                    ui.invoke_restore_backup();
+                    phase.set(9);
+                } else if phase.get() == 9 && ui.get_status().starts_with("Backup merged.") {
+                    ui.invoke_navigate(9);
+                    phase.set(10);
+                } else if phase.get() == 10 && ui.get_history_items().row_count() > 0 {
+                    assert!(ui.get_history_items().iter().any(|q| q == "moon"));
+                    let _ = ui.hide();
+                    let _ = slint::quit_event_loop();
+                }
+            },
+        );
+    }
+    if std::env::args().any(|arg| arg == "--snapshot-only") {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(1200), move || {
+            if let Some(ui) = weak.upgrade() {
+                let path = snapshot_argument().expect("--snapshot PATH required");
+                save_snapshot(&ui, &path).expect("native snapshot");
+                let _ = ui.hide();
+                let _ = slint::quit_event_loop();
+            }
+        });
+    }
+    let animation_timer = slint::Timer::default();
+    let ctx = context.clone();
+    animation_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(20),
+        move || {
+            let Some(ui) = ctx.ui.upgrade() else {
+                return;
+            };
+            let mut state = ctx.playback.lock().unwrap();
+            let Some(playback) = state.as_mut() else {
+                return;
+            };
+            if !ui.get_show_viewer()
+                || playback.generation != ctx.generation.load(Ordering::SeqCst)
+                || playback.media_index != *ctx.viewer.lock().unwrap()
+            {
+                *state = None;
+                return;
+            }
+            if ui.get_performance_mode() || ui.get_reduced_motion() || !ui.get_animation_playing() {
+                playback.deadline = std::time::Instant::now();
+                return;
+            }
+            if std::time::Instant::now() < playback.deadline {
+                return;
+            }
+            let frame = &playback.frames[playback.position];
+            ui.set_viewer_image(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+                slint::Rgba8Pixel,
+            >::clone_from_slice(
+                &frame.pixels,
+                frame.width,
+                frame.height,
+            )));
+            playback.deadline = std::time::Instant::now() + frame.delay;
+            playback.position = (playback.position + 1) % playback.frames.len();
+        },
+    );
+    ui.run()?;
+    let args: Vec<_> = std::env::args().collect();
+    if let Some(pair) = args.windows(2).find(|p| p[0] == "--metrics") {
+        let path = std::path::Path::new(&pair[1]);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(
+            path,
+            serde_json::to_string_pretty(&*context.metrics.lock().unwrap())?,
+        )?;
+    }
+    Ok(())
+}
+
+fn snapshot_argument() -> Option<std::path::PathBuf> {
+    let args: Vec<_> = std::env::args().collect();
+    args.windows(2)
+        .find(|a| a[0] == "--snapshot")
+        .map(|a| a[1].clone().into())
+}
+fn save_snapshot(ui: &AppWindow, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let image = ui.window().take_snapshot()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    image::save_buffer(
+        path,
+        image.as_bytes(),
+        image.width(),
+        image.height(),
+        image::ColorType::Rgba8,
+    )?;
+    Ok(())
+}
+
+fn load_favorites(context: &Context, filter: String) {
+    let ctx = context.clone();
+    let generation = ctx.generation.load(Ordering::SeqCst);
+    ctx.media.lock().unwrap().clear();
+    ctx.render(generation);
+    context.runtime.spawn(async move {
+        match tokio::task::spawn_blocking(move || storage::favorites(&filter)).await {
+            Ok(Ok(media)) => {
+                if ctx.generation.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                *ctx.media.lock().unwrap() = media;
+                ctx.render(generation);
+            }
+            _ => ctx.status("Could not read favorites. The database was preserved."),
+        }
+    });
+}
+
+fn refresh_history(context: &Context, query: String) {
+    let context = context.clone();
+    context.clone().runtime.spawn(async move {
+        match tokio::task::spawn_blocking(move || storage::search_history(&query)).await {
+            Ok(Ok(items)) => {
+                let _ = context.ui.upgrade_in_event_loop(move |ui| {
+                    ui.set_history_items(ModelRc::new(VecModel::from(
+                        items.into_iter().map(Into::into).collect::<Vec<_>>(),
+                    )))
+                });
+            }
+            _ => context.status("Could not read local history"),
+        }
+    });
+}
+
+fn toggle(values: &mut Vec<String>, id: &str) {
+    if let Some(index) = values.iter().position(|s| s == id) {
+        values.remove(index);
+    } else {
+        values.push(id.into());
+    }
+}
+fn parse_accent(value: &str) -> Option<slint::Color> {
+    if value.len() != 7 || !value.starts_with('#') {
+        return None;
+    }
+    let n = u32::from_str_radix(&value[1..], 16).ok()?;
+    Some(slint::Color::from_rgb_u8(
+        (n >> 16) as u8,
+        (n >> 8) as u8,
+        n as u8,
+    ))
+}
+fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
+    ui.set_private_mode(p.private);
+    ui.set_performance_mode(p.performance);
+    ui.set_reduced_motion(p.reduced_motion);
+    ui.set_light_theme(p.light);
+    ui.set_safe_only(p.safe_only);
+    ui.set_column_preference(p.columns);
+    ui.set_blocklist(p.blocklist.clone().into());
+    ui.set_custom_accent(p.accent.clone().into());
+    ui.set_download_directory(p.download_directory.clone().into());
+    ui.set_filename_template(p.filename_template.clone().into());
+    ui.set_download_concurrency(p.download_concurrency as i32);
+    ui.set_auth_service(p.auth_service.clone().into());
+    if let Some(color) = parse_accent(&p.accent) {
+        ui.set_accent_color(color);
+    }
+}
+
+fn refresh_summary(context: &Context, downloads: bool) {
+    let ctx = context.clone();
+    context
+        .runtime
+        .spawn_blocking(move || match storage::local_summary(downloads) {
+            Ok(summary) => {
+                let _ = ctx
+                    .ui
+                    .upgrade_in_event_loop(move |ui| ui.set_local_summary(summary.into()));
+            }
+            Err(error) => ctx.status(error),
+        });
+}
+
+fn download(context: &Context) {
+    let index = *context.viewer.lock().unwrap();
+    let Some(media) = context.media.lock().unwrap().get(index).cloned() else {
+        return;
+    };
+    if !media.download_allowed || media.original_url.is_none() {
+        context.status("This image has no permitted downloadable original.");
+        return;
+    }
+    context.downloads.enqueue(
+        media,
+        context.preferences.lock().unwrap().clone(),
+        context.runtime.handle(),
+    );
+    context.status("Added to the download queue. Progress and cancellation are in Downloads.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn thumbnail_rejects_untrusted_non_images() {
+        assert!(decode_thumbnail(b"not an image").is_err());
+    }
+    #[test]
+    fn thumbnail_is_bounded() {
+        let input = image::RgbaImage::new(1000, 1000);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(input)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let (width, height, pixels) = decode_thumbnail(bytes.get_ref()).unwrap();
+        assert!(width <= 360 && height <= 420);
+        assert_eq!(pixels.len(), (width * height * 4) as usize);
+    }
+}

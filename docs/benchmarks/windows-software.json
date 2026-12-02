@@ -1,0 +1,16 @@
+{
+  "renderer": "winit-software",
+  "workload": "Openverse moon: first-page search, thumbnails, viewer, favorite, collection, permitted original download",
+  "executable": "D:\\Yasomi Image Search\\Yasomi-Image-Search\\Yasomi-Image-Search-Desktop-Rust\\target\\release\\yasomi-desktop.exe",
+  "os_window_handle_ready_ms": 163,
+  "total_workload_ms": 2075,
+  "sampled_peak_working_set_bytes": 52146176,
+  "sampled_cpu_ms": 578.125,
+  "application": {
+    "startup_event_loop_ms": 49,
+    "search_first_response_ms": 108,
+    "search_first_thumbnail_ms": 152,
+    "results": 20
+  },
+  "caveats": "One local run. Memory/CPU sampled every 20ms, not GPU memory. Network latency is variable. Event-loop readiness is not first-paint timing."
+}
