@@ -16,7 +16,7 @@ jobs:
         with:
           path: desktop
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libgl1-mesa-dev libdbus-1-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libgl1-mesa-dev libdbus-1-dev xvfb weston
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: cargo fmt --all --check
         working-directory: desktop
@@ -35,6 +35,36 @@ jobs:
           $process=Start-Process -FilePath './target/release/yasomi-desktop.exe' -ArgumentList '--smoke-test','--snapshot','docs/screenshots/ci-software.png' -PassThru -Wait -WindowStyle Hidden
           if($process.ExitCode -ne 0){exit $process.ExitCode}
         working-directory: desktop
+      - name: Native presentation callbacks (Linux X11)
+        if: runner.os == 'Linux'
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --presentation-smoke --snapshot docs/screenshots/ci-presentation.png
+        working-directory: desktop
+      - name: Native software renderer (headless Wayland)
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: desktop
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          export WAYLAND_DISPLAY=wayland-yasomi
+          export WINIT_UNIX_BACKEND=wayland
+          unset DISPLAY
+          weston --backend=headless --socket="$WAYLAND_DISPLAY" --idle-time=0 --log=target/weston.log &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true' EXIT
+          for attempt in {1..100}; do
+            test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break
+            sleep 0.1
+          done
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          timeout 60s env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --snapshot docs/screenshots/ci-wayland.png
+      - name: Native presentation callbacks (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: |
+          $env:SLINT_BACKEND='winit-software'
+          $process=Start-Process -FilePath './target/release/yasomi-desktop.exe' -ArgumentList '--presentation-smoke','--snapshot','docs/screenshots/ci-presentation.png' -PassThru -Wait -WindowStyle Hidden
+          if($process.ExitCode -ne 0){exit $process.ExitCode}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: native-desktop-${{ runner.os }}
@@ -42,6 +72,9 @@ jobs:
             desktop/target/release/yasomi-desktop
             desktop/target/release/yasomi-desktop.exe
             desktop/docs/screenshots/ci-software.png
+            desktop/docs/screenshots/ci-presentation.png
+            desktop/docs/screenshots/ci-wayland.png
+            desktop/target/weston.log
   audit:
     runs-on: ubuntu-latest
     steps:

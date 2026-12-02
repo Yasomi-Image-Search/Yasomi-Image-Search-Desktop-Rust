@@ -23,6 +23,11 @@ pub struct Preferences {
     pub disabled: Vec<String>,
     pub order: Vec<String>,
     pub favorite_providers: Vec<String>,
+    pub result_ordering: String,
+    pub presentation: i32,
+    pub visual_matching: bool,
+    pub media_cache_mb: i32,
+    pub media_cache_ttl: i32,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -44,11 +49,25 @@ impl Default for Preferences {
             disabled: vec![],
             order: vec![],
             favorite_providers: vec![],
+            result_ordering: "Balanced".into(),
+            presentation: 0,
+            visual_matching: false,
+            media_cache_mb: 32,
+            media_cache_ttl: 300,
         }
     }
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
+        if !matches!(
+            self.result_ordering.as_str(),
+            "Balanced" | "Local relevance" | "Provider order"
+        ) || !(0..=2).contains(&self.presentation)
+            || !(0..=512).contains(&self.media_cache_mb)
+            || !(0..=86400).contains(&self.media_cache_ttl)
+        {
+            return Err("Invalid result-presentation or cache preferences".into());
+        }
         if !self.auth_service.is_empty() {
             let origin = crate::models::public_https(&self.auth_service)?;
             if origin.path() != "/" || origin.query().is_some() || origin.fragment().is_some() {
@@ -84,7 +103,12 @@ impl Preferences {
 }
 
 pub fn data_dir() -> Result<PathBuf, String> {
-    if std::env::args().any(|arg| matches!(arg.as_str(), "--smoke-test" | "--live-smoke")) {
+    if std::env::args().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--smoke-test" | "--live-smoke" | "--presentation-smoke"
+        )
+    }) {
         return Ok(std::env::temp_dir()
             .join("yasomi-native-smoke")
             .join(std::process::id().to_string()));
@@ -111,7 +135,7 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
 }
 
 pub fn add_to_collection(name: &str, media: &Media) -> Result<(), String> {
-    if media.provider == "giphy" {
+    if !metadata_permitted(&media.provider) {
         return Err("This provider prohibits local media persistence".into());
     }
     let db = connection()?;
@@ -196,7 +220,7 @@ pub fn favorites(filter: &str) -> Result<Vec<Media>, String> {
 }
 
 pub fn toggle_favorite(media: &Media) -> Result<bool, String> {
-    if media.provider == "giphy" {
+    if !metadata_permitted(&media.provider) {
         return Err("This provider prohibits local media persistence".into());
     }
     let db = connection()?;
@@ -230,7 +254,11 @@ pub fn preferences() -> Result<Preferences, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     match json {
-        Some(json) => serde_json::from_str(&json).map_err(|e| e.to_string()),
+        Some(json) => {
+            let p: Preferences = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            p.validate()?;
+            Ok(p)
+        }
         None => Ok(Preferences::default()),
     }
 }
@@ -416,9 +444,9 @@ fn validate_backup(raw: &str) -> Result<Backup, String> {
         .iter()
         .chain(backup.collections.iter().flat_map(|c| c.items.iter()))
     {
-        if media.provider == "giphy"
-            || media.provider == "pinterest"
-            || !registered.iter().any(|p| p.id == media.provider)
+        if !registered
+            .iter()
+            .any(|p| p.id == media.provider && p.policy.store_public_metadata)
             || media.id.is_empty()
             || media.id.len() > 256
             || media.title.len() > 8192
@@ -499,6 +527,11 @@ pub fn search_history(query: &str) -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<String>, _>>()
         .map_err(|e| e.to_string())
+}
+fn metadata_permitted(provider: &str) -> bool {
+    yasomi_engine::providers::registry()
+        .iter()
+        .any(|p| p.id == provider && p.policy.store_public_metadata)
 }
 
 #[cfg(test)]

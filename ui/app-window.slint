@@ -6,6 +6,7 @@ export struct MediaCard { index: int, title: string, subtitle: string, thumbnail
 export struct ProviderRow { cards: [ProviderCard] }
 export struct MediaRow { cards: [MediaCard] }
 export struct DownloadCard { index:int, title:string, detail:string, progress:float, active:bool, retryable:bool }
+export struct SectionHeader {title:string,px:float,py:float}
 export component AppWindow inherits Window {
     title: "Yasomi · Image discovery";
     icon: @image-url("../assets/logo.png");
@@ -57,6 +58,21 @@ export component AppWindow inherits Window {
     in-out property <bool> confirm-restore: false;
     in property <[string]> history-items;
     in-out property <bool> can-load-more: false;
+    in-out property <string> result-ordering: "Balanced";
+    in-out property <int> result-presentation: 0;
+    in-out property <bool> visual-matching: false;
+    in-out property <string> result-provider-filter;
+    in property <[ProviderCard]> result-providers;
+    in property <[SectionHeader]> section-headers;
+    in-out property <float> grid-content-width: 100;
+    in-out property <float> grid-left: 0;
+    in-out property <int> media-cache-mb: 32;
+    in-out property <int> media-cache-ttl: 300;
+    in-out property <int> viewer-group-count: 1;
+    in-out property <string> viewer-group-label;
+    callback presentation-changed;
+    callback clear-cache;
+    callback next-source;
     callback export-backup;
     callback restore-backup;
     callback filter-history;
@@ -123,15 +139,15 @@ export component AppWindow inherits Window {
                     Text { text: "yasomi"; color: #c4a8ff; font-size: 29px; font-weight: 700; vertical-alignment: center; }
                 }
                 Text { text: "YOUR DISCOVERY SPACE"; color: #70677b; font-size: 9px; height: 24px; }
-                Action { label: "⌂   Discover"; primary: page == 0; activated => { root.navigate(0); } }
-                Action { label: "◇   Hybrid Search"; primary: page == 1; activated => { root.navigate(1); } }
-                Action { label: "♡   Favorites"; primary: page == 2; activated => { root.navigate(2); } }
-                Action { label: "▧   Collections"; primary: page == 3; activated => { root.navigate(3); } }
-                Action { label: "↓   Downloads"; primary: page == 4; activated => { root.navigate(4); } }
-                Action { label: "◷   History"; primary: page == 9; activated => { root.navigate(9); } }
-                Action { label: "◎   Accounts"; primary: page == 5; activated => { root.navigate(5); } }
+                Action { label: "Discover"; primary: page == 0; activated => { root.navigate(0); } }
+                Action { label: "Hybrid Search"; primary: page == 1; activated => { root.navigate(1); } }
+                Action { label: "Favorites"; primary: page == 2; activated => { root.navigate(2); } }
+                Action { label: "Collections"; primary: page == 3; activated => { root.navigate(3); } }
+                Action { label: "Downloads"; primary: page == 4; activated => { root.navigate(4); } }
+                Action { label: "History"; primary: page == 9; activated => { root.navigate(9); } }
+                Action { label: "Accounts"; primary: page == 5; activated => { root.navigate(5); } }
                 Rectangle { vertical-stretch: 1; }
-                Action { label: "⚙   Settings"; primary: page == 6; activated => { root.navigate(6); } }
+                Action { label: "Settings"; primary: page == 6; activated => { root.navigate(6); } }
                 Text { text: "RUST + SLINT\nLocal by design · v0.1.0"; color: #70677b; font-size: 10px; height: 44px; }
             }
         }
@@ -195,14 +211,29 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+            if page == 1 || page == 2 || (page == 7 && search-enabled) || page == 8 : VerticalLayout {spacing: 5px;
+                HorizontalLayout {
+                    ComboBox {model:["Balanced","Local relevance","Provider order"];current-value <=> root.result-ordering; selected(value)=>{root.presentation-changed();}}
+                    ComboBox {model:["Unified","Grouped","Side by side"];current-index <=> root.result-presentation; selected(value)=>{root.presentation-changed();}}
+                    CheckBox {text:"Compare permitted thumbnails";checked <=> root.visual-matching;toggled=>{root.presentation-changed();}}
+                }
+                ScrollView {height:42px;content-height:40px;content-width:max(self.visible-width,(root.result-providers.length+1)*140px);
+                    HorizontalLayout {spacing:5px;
+                        Action {label:"All sources";primary:root.result-provider-filter=="";activated=>{root.result-provider-filter="";root.presentation-changed();}}
+                        for item in root.result-providers : Action {label:item.name;primary:root.result-provider-filter==item.id;activated=>{root.result-provider-filter=item.id;root.presentation-changed();}}
+                    }
+                }
+            }
             if page == 1 || page == 2 || page == 7 || page == 8 : results-scroll := ScrollView {
                 content-height: max(self.visible-height, root.grid-height * 1px);
-                content-width: self.visible-width;
+                content-width: max(self.visible-width,root.grid-content-width*1px);
+                changed content-x => {root.grid-left=-self.content-x/1px;root.reflow();}
                 changed visible-height => { root.grid-viewport-height = self.visible-height / 1px; }
                 changed content-y => {
                     root.grid-top = -self.content-y / 1px;
                     if (root.page == 1 || (root.page == 7 && root.search-enabled)) && root.can-load-more && !root.busy && -self.content-y + self.visible-height >= self.content-height - 260px { root.load-more(); }
                 }
+                    for header in root.section-headers : Text {text:header.title;color:Theme.accent;font-size:15px;font-weight:600;x:header.px*1px;y:header.py*1px;height:30px;}
                     for item in root.media-cards : GlassPanel {
                             clip: true;
                             x: item.px * 1px; y: item.py * 1px;
@@ -322,6 +353,18 @@ export component AppWindow inherits Window {
                 }
                 CheckBox { text: "Confirm merging this backup and restoring its non-sensitive preferences"; checked <=> root.confirm-restore; }
                 Action { label: "Clear search history"; activated => { root.clear-history(); } }
+                Text {text:"Public thumbnail cache · encoded content only. Visible decoded images have a separate bounded working set.";color:Theme.muted;wrap:word-wrap;}
+                HorizontalLayout {
+                    Action {label:"Less cache";activated=>{root.media-cache-mb=max(0,root.media-cache-mb - 16);root.save-settings();}}
+                    Text {text:root.media-cache-mb+" MiB · "+root.media-cache-ttl+" seconds";color:Theme.text;}
+                    Action {label:"More cache";activated=>{root.media-cache-mb=min(512,root.media-cache-mb+16);root.save-settings();}}
+                }
+                HorizontalLayout {
+                    Action {label:"5 minutes";activated=>{root.media-cache-ttl=300;root.save-settings();}}
+                    Action {label:"1 hour";activated=>{root.media-cache-ttl=3600;root.save-settings();}}
+                    Action {label:"Disable retention";activated=>{root.media-cache-ttl=0;root.save-settings();}}
+                    Action {label:"Clear image cache";activated=>{root.clear-cache();}}
+                }
                 Text { text: "Renderer: GPU (FemtoVG), with CPU fallback.\nFor CPU-only rendering, launch with SLINT_BACKEND=winit-software.\nNo telemetry. No Yasomi account. Credentials are never exported.\nGPL-3.0-or-later · Slint GPLv3 · Engine protocol 1"; color: Theme.muted; wrap: word-wrap; font-size: 13px; }
                 Rectangle { vertical-stretch: 1; }
             } }
@@ -333,6 +376,7 @@ export component AppWindow inherits Window {
             padding: 28px; spacing: 12px;
             HorizontalLayout {
                 Text { text: root.viewer-title; color: #f5f5f5; font-size: 23px; overflow: elide; }
+                if viewer-group-count > 1 : Action {min-width:250px;label:root.viewer-group-label+" · next source";activated=>{root.next-source();}}
                 Action { label: "Close  ×"; activated => { root.show-viewer = false; root.zoom = 1; } }
             }
             ScrollView { Image { source: root.viewer-image; image-fit: contain; width: (root.width - 80px) * root.zoom; height: (root.height - 230px) * root.zoom; } }

@@ -1,0 +1,6 @@
+{
+  "startup_event_loop_ms": 9,
+  "search_first_response_ms": 41,
+  "search_first_thumbnail_ms": 78,
+  "results": 20
+}

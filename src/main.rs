@@ -9,6 +9,7 @@ mod app;
 mod downloads;
 mod layout;
 mod models;
+mod presentation;
 mod storage;
 slint::include_modules!();
 

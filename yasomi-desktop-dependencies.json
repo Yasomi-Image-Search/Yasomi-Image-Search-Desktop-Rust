@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:fde293c8-ea05-4003-bdc7-75b576d4295b",
+  "serialNumber": "urn:uuid:e28bb7cd-3ff2-478a-84d9-8913d505fdfa",
   "metadata": {
-    "timestamp": "2026-12-02T12:16:45.412925600Z",
+    "timestamp": "2026-12-02T20:51:26.468345300Z",
     "tools": [
       {
         "vendor": "CycloneDX",
@@ -49,7 +49,7 @@
   "components": [
     {
       "type": "library",
-      "bom-ref": "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=3cc01b7265d2f549ad897d306d5ad69ec7985d0b#yasomi-engine@0.1.0",
+      "bom-ref": "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=4f19411a8ab3699342ea1dea620402a7ddb653bd#yasomi-engine@0.1.0",
       "name": "yasomi-engine",
       "version": "0.1.0",
       "description": "Privacy-oriented native image discovery engine for Yasomi clients",
@@ -59,7 +59,7 @@
           "expression": "GPL-3.0-or-later"
         }
       ],
-      "purl": "pkg:cargo/yasomi-engine@0.1.0?vcs_url=git%2Bhttps://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine%403cc01b7265d2f549ad897d306d5ad69ec7985d0b",
+      "purl": "pkg:cargo/yasomi-engine@0.1.0?vcs_url=git%2Bhttps://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine%404f19411a8ab3699342ea1dea620402a7ddb653bd",
       "externalReferences": [
         {
           "type": "vcs",
@@ -3906,6 +3906,38 @@
         {
           "name": "Sean McArthur",
           "email": "sean@seanmonstar.com"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#httpdate@1.0.3",
+      "name": "httpdate",
+      "version": "1.0.3",
+      "description": "HTTP date parsing and formatting",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "purl": "pkg:cargo/httpdate@1.0.3",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/pyfisch/httpdate"
+        }
+      ],
+      "authors": [
+        {
+          "name": "Pyfisch",
+          "email": "pyfisch@posteo.org"
         }
       ]
     },
@@ -13746,9 +13778,10 @@
   ],
   "dependencies": [
     {
-      "ref": "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=3cc01b7265d2f549ad897d306d5ad69ec7985d0b#yasomi-engine@0.1.0",
+      "ref": "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=4f19411a8ab3699342ea1dea620402a7ddb653bd#yasomi-engine@0.1.0",
       "dependsOn": [
         "registry+https://github.com/rust-lang/crates.io-index#futures-util@0.3.34",
+        "registry+https://github.com/rust-lang/crates.io-index#httpdate@1.0.3",
         "registry+https://github.com/rust-lang/crates.io-index#keyring@3.6.3",
         "registry+https://github.com/rust-lang/crates.io-index#rand@0.9.5",
         "registry+https://github.com/rust-lang/crates.io-index#reqwest@0.12.28",
@@ -13777,7 +13810,7 @@
         "registry+https://github.com/rust-lang/crates.io-index#slint-build@1.19.1",
         "registry+https://github.com/rust-lang/crates.io-index#tokio@1.54.1",
         "registry+https://github.com/rust-lang/crates.io-index#url@2.5.9",
-        "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=3cc01b7265d2f549ad897d306d5ad69ec7985d0b#yasomi-engine@0.1.0"
+        "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=4f19411a8ab3699342ea1dea620402a7ddb653bd#yasomi-engine@0.1.0"
       ]
     },
     {
@@ -14425,6 +14458,9 @@
     },
     {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#httparse@1.10.1"
+    },
+    {
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#httpdate@1.0.3"
     },
     {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#hyper-rustls@0.27.10",

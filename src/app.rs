@@ -1,5 +1,5 @@
 use crate::{
-    AppWindow, MediaCard, ProviderCard, ProviderRow,
+    AppWindow, MediaCard, ProviderCard, ProviderRow, SectionHeader,
     models::{Media, Provider, SearchResponse, public_https},
     storage,
 };
@@ -35,6 +35,13 @@ struct Context {
     downloads: Arc<crate::downloads::Queue>,
     playback: Arc<Mutex<Option<crate::animation::Playback>>>,
     metrics: Arc<Mutex<Metrics>>,
+    render_revision: Arc<AtomicU64>,
+    result_filter: Arc<Mutex<String>>,
+    current_query: Arc<Mutex<String>>,
+    result_groups:
+        Arc<Mutex<std::collections::HashMap<String, Arc<yasomi_engine::results::ResultGroup>>>>,
+    display_order: Arc<Mutex<Vec<usize>>>,
+    presentation_slots: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -149,49 +156,182 @@ impl Context {
     fn render(&self, generation: u64) {
         let items = self.media.lock().unwrap().clone();
         let context = self.clone();
-        let _ = self.ui.upgrade_in_event_loop(move |ui| {
-            if context.generation.load(Ordering::SeqCst) != generation {
+        let revision = self.render_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let preferences = self.preferences.lock().unwrap().clone();
+        let filter = self.result_filter.lock().unwrap().clone();
+        let query = self.current_query.lock().unwrap().clone();
+        let pixels = self
+            .thumbnails
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(key, v)| (key.clone(), (v.width, v.height, v.pixels.clone())))
+            .collect();
+        let mut provider_order = preferences.order.clone();
+        for id in self
+            .providers
+            .iter()
+            .map(|p| p.id.clone())
+            .collect::<Vec<_>>()
+        {
+            if !provider_order.contains(&id) {
+                provider_order.push(id);
+            }
+        }
+        self.runtime.spawn(async move {
+            let Ok(_permit) = context.presentation_slots.clone().acquire_owned().await else {
+                return;
+            };
+            if context.render_revision.load(Ordering::SeqCst) != revision {
                 return;
             }
-            let columns = ui.get_columns().max(1) as usize;
-            let (placements, total) = crate::layout::masonry(&items, ui.get_grid_width(), columns);
-            ui.set_grid_height(total);
-            let visible: Vec<_> = placements
-                .into_iter()
-                .filter(|p| {
-                    crate::layout::visible(*p, ui.get_grid_top(), ui.get_grid_viewport_height())
-                })
-                .collect();
-            let visible_keys: std::collections::HashSet<_> =
-                visible.iter().map(|p| items[p.index].key()).collect();
-            let mut cards = Vec::with_capacity(visible.len());
-            let mut cache = context.thumbnails.lock().unwrap();
-            if cache.len() > 64 {
-                cache.retain(|key, _| visible_keys.contains(key));
-            }
-            for p in visible {
-                let media = &items[p.index];
-                let key = media.key();
-                let thumbnail = cache.get(&key).map(Thumbnail::image).unwrap_or_default();
-                cards.push(MediaCard {
-                    index: p.index as i32,
-                    title: media.title.clone().into(),
-                    subtitle: media.provider.clone().into(),
-                    thumbnail,
-                    favorite: context.favorites.lock().unwrap().contains(&key),
-                    px: p.x,
-                    py: p.y,
-                    card_width: p.width,
-                    card_height: p.height,
+            let _ = tokio::task::spawn_blocking(move || {
+                let prepared = match crate::presentation::prepare(
+                    &items,
+                    &preferences,
+                    &query,
+                    &provider_order,
+                    &pixels,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        context.status(e);
+                        return;
+                    }
+                };
+                let tabs = context
+                    .providers
+                    .iter()
+                    .filter(|p| items.iter().any(|m| m.provider == p.id))
+                    .map(|p| ProviderCard {
+                        id: p.id.clone().into(),
+                        name: p.name.clone().into(),
+                        ..Default::default()
+                    })
+                    .collect::<Vec<_>>();
+                let prepared = prepared
+                    .into_iter()
+                    .filter_map(|mut p| {
+                        if filter.is_empty() {
+                            return Some(p);
+                        }
+                        let source = p.group.sources.iter().find(|s| s.provider == filter)?;
+                        p.index = items
+                            .iter()
+                            .position(|m| m.key() == yasomi_engine::results::media_key(source))?;
+                        p.media =
+                            serde_json::from_value(serde_json::to_value(source).ok()?).ok()?;
+                        Some(p)
+                    })
+                    .collect::<Vec<_>>();
+                let _ = context.ui.clone().upgrade_in_event_loop(move |ui| {
+                    if context.generation.load(Ordering::SeqCst) != generation
+                        || context.render_revision.load(Ordering::SeqCst) != revision
+                    {
+                        return;
+                    }
+                    let mut group_map = std::collections::HashMap::new();
+                    for item in &prepared {
+                        for source in &item.group.sources {
+                            group_map.insert(
+                                yasomi_engine::results::media_key(source),
+                                item.group.clone(),
+                            );
+                        }
+                    }
+                    *context.result_groups.lock().unwrap() = group_map;
+                    *context.display_order.lock().unwrap() =
+                        prepared.iter().map(|p| p.index).collect();
+                    ui.set_result_providers(ModelRc::new(VecModel::from(tabs)));
+                    let columns = ui.get_columns().max(1) as usize;
+                    let layout = crate::presentation::layout(
+                        &prepared,
+                        ui.get_grid_width(),
+                        columns,
+                        preferences.presentation,
+                    );
+                    ui.set_grid_height(layout.height);
+                    ui.set_grid_content_width(layout.width);
+                    ui.set_section_headers(ModelRc::new(VecModel::from(
+                        layout
+                            .headers
+                            .into_iter()
+                            .map(|(title, x, y)| SectionHeader {
+                                title: title.into(),
+                                px: x,
+                                py: y,
+                            })
+                            .collect::<Vec<_>>(),
+                    )));
+                    let visible: Vec<_> = layout
+                        .placements
+                        .into_iter()
+                        .filter(|p| {
+                            crate::layout::visible(
+                                *p,
+                                ui.get_grid_top(),
+                                ui.get_grid_viewport_height(),
+                            ) && p.x + p.width >= ui.get_grid_left() - 100.
+                                && p.x <= ui.get_grid_left() + ui.get_grid_width() + 100.
+                        })
+                        .collect();
+                    let visible_keys: std::collections::HashSet<_> = visible
+                        .iter()
+                        .map(|p| prepared[p.index].media.key())
+                        .collect();
+                    let mut cards = Vec::with_capacity(visible.len());
+                    let mut cache = context.thumbnails.lock().unwrap();
+                    let retained = (preferences.media_cache_mb as usize * 1024 * 1024
+                        / (360 * 420 * 4))
+                        .min(64);
+                    if cache.len() > retained {
+                        cache.retain(|key, _| visible_keys.contains(key));
+                    }
+                    for p in visible {
+                        let item = &prepared[p.index];
+                        let media = &item.media;
+                        let key = media.key();
+                        let thumbnail = cache.get(&key).map(Thumbnail::image).unwrap_or_default();
+                        cards.push(MediaCard {
+                            index: item.index as i32,
+                            title: media.title.clone().into(),
+                            subtitle: format!(
+                                "{} · {}{}",
+                                media.provider,
+                                media.author.as_deref().unwrap_or("Creator not supplied"),
+                                if item.group.sources.len() > 1 {
+                                    format!(
+                                        " · {} sources{}",
+                                        item.group.sources.len(),
+                                        if item.group.visually_similar {
+                                            " · Visually similar"
+                                        } else {
+                                            ""
+                                        }
+                                    )
+                                } else {
+                                    String::new()
+                                }
+                            )
+                            .into(),
+                            thumbnail,
+                            favorite: context.favorites.lock().unwrap().contains(&key),
+                            px: p.x,
+                            py: p.y,
+                            card_width: p.width,
+                            card_height: p.height,
+                        });
+                        if !cache.contains_key(&key)
+                            && let Some(url) = media.preview_url.clone()
+                        {
+                            context.load_thumbnail(key, url, generation);
+                        }
+                    }
+                    drop(cache);
+                    ui.set_media_cards(ModelRc::new(VecModel::from(cards)));
                 });
-                if !cache.contains_key(&key)
-                    && let Some(url) = media.preview_url.clone()
-                {
-                    context.load_thumbnail(key, url, generation);
-                }
-            }
-            drop(cache);
-            ui.set_media_cards(ModelRc::new(VecModel::from(cards)));
+            })
+            .await;
         });
     }
 
@@ -210,7 +350,8 @@ impl Context {
             }
             let result = async {
                 let cancel = context.cancellation.lock().unwrap().clone();
-                let bytes = fetch_bounded(&url, MAX_THUMBNAIL_BYTES, &cancel).await?;
+                let provider=key.split(':').next().unwrap_or("").to_owned();
+                let bytes = tokio::select!{_=cancel.cancelled()=>return Err("Thumbnail cancelled".into()),b=yasomi_engine::api::cached_media_bytes(provider,url,MAX_THUMBNAIL_BYTES)=>b?};
                 tokio::task::spawn_blocking(move || decode_thumbnail(&bytes))
                     .await
                     .map_err(|e| e.to_string())?
@@ -240,6 +381,7 @@ impl Context {
     }
 
     fn search(&self, query: String, append: bool, private: bool, safe_only: bool) {
+        *self.current_query.lock().unwrap() = query.clone();
         if append && self.media.lock().unwrap().len() >= MAX_RESULTS {
             self.status("Search result limit reached. Refine the query to continue discovery.");
             return;
@@ -412,11 +554,52 @@ impl Context {
         };
         *self.viewer.lock().unwrap() = index;
         *self.playback.lock().unwrap() = None;
-        let large_url = media.original_url.clone().or(media.preview_url.clone());
+        let group = self
+            .result_groups
+            .lock()
+            .unwrap()
+            .get(&media.key())
+            .cloned();
+        let sources = group
+            .as_ref()
+            .filter(|g| g.sources.len() > 1)
+            .map(|g| {
+                g.sources
+                    .iter()
+                    .map(|m| {
+                        format!(
+                            "{} · {} · {}\n{}\n{}",
+                            m.provider,
+                            m.author.as_deref().unwrap_or("Creator not supplied"),
+                            m.license.as_deref().unwrap_or("License unknown"),
+                            m.source_url,
+                            m.attribution
+                                .as_deref()
+                                .unwrap_or("Attribution not supplied")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            })
+            .unwrap_or_default();
+        let large_url = if std::env::args().any(|a| a == "--presentation-smoke") {
+            None
+        } else {
+            media.original_url.clone().or(media.preview_url.clone())
+        };
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
             ui.set_viewer_image(slint::Image::default());
             ui.set_animation_available(false);
             ui.set_animation_playing(true);
+            ui.set_viewer_group_count(group.as_ref().map(|g| g.sources.len() as i32).unwrap_or(1));
+            ui.set_viewer_group_label(
+                if group.as_ref().is_some_and(|g| g.visually_similar) {
+                    "Visually similar sources"
+                } else {
+                    "Identical sources"
+                }
+                .into(),
+            );
             let cards = ui.get_media_cards();
             for card in cards.iter() {
                 if card.index == index as i32 {
@@ -427,7 +610,7 @@ impl Context {
             ui.set_viewer_title(media.title.into());
             ui.set_viewer_detail(
                 format!(
-                    "{} · {} · {}\n{}\n{}",
+                    "{} · {} · {}\n{}\n{}\n{}",
                     media.provider,
                     media.author.as_deref().unwrap_or("Creator not supplied"),
                     media.license.as_deref().unwrap_or("License unknown"),
@@ -435,7 +618,8 @@ impl Context {
                     media
                         .attribution
                         .as_deref()
-                        .unwrap_or("Attribution details not supplied")
+                        .unwrap_or("Attribution details not supplied"),
+                    sources
                 )
                 .into(),
             );
@@ -555,6 +739,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         downloads: crate::downloads::Queue::new(ui.as_weak()),
         playback: Arc::default(),
         metrics: Arc::default(),
+        render_revision: Arc::default(),
+        result_filter: Arc::default(),
+        current_query: Arc::default(),
+        result_groups: Arc::default(),
+        display_order: Arc::default(),
+        presentation_slots: Arc::new(tokio::sync::Semaphore::new(1)),
     };
     let account_manager = crate::accounts::Manager::bind(&ui, context.runtime.handle().clone());
     let metrics = context.metrics.clone();
@@ -575,6 +765,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             *ctx.favorites.lock().unwrap() = items.into_iter().map(|media| media.key()).collect();
         }
         if let Ok(Ok(preferences)) = tokio::task::spawn_blocking(storage::preferences).await {
+            if let Err(e) = yasomi_engine::api::configure_media_cache(
+                preferences.media_cache_mb as usize * 1024 * 1024,
+                preferences.media_cache_ttl as u64,
+            ) {
+                ctx.status(e);
+                return;
+            }
             *ctx.preferences.lock().unwrap() = preferences.clone();
             let _ = ctx.ui.upgrade_in_event_loop(move |ui| {
                 apply_preferences(&ui, &preferences);
@@ -584,6 +781,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_navigate(move |page| {
+        ctx.result_filter.lock().unwrap().clear();
         if page != 5 {
             account_manager.clear();
         }
@@ -598,6 +796,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_page(page);
             ui.set_busy(false);
             ui.set_can_load_more(false);
+            ui.set_result_provider_filter("".into());
             ui.set_show_viewer(false);
             ui.set_heading(
                 match page {
@@ -639,6 +838,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_select_provider(move |id| {
+        ctx.result_filter.lock().unwrap().clear();
         if let Some(provider) = ctx.providers.iter().find(|p| p.id == id.as_str()) {
             *ctx.selected.lock().unwrap() = provider.id.clone();
             {
@@ -651,6 +851,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ctx.media.lock().unwrap().clear();
             if let Some(ui) = ctx.ui.upgrade() {
                 ui.set_page(7);
+                ui.set_result_provider_filter("".into());
                 ui.set_search_enabled(provider.search);
                 ui.set_heading(provider.name.clone().into());
                 ui.set_status(format!("{} · {}", provider.category, provider.status).into());
@@ -718,11 +919,51 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_view(move |index| ctx.view(index.max(0) as usize));
     let ctx = context.clone();
     ui.on_next_media(move |direction| {
-        let len = ctx.media.lock().unwrap().len();
+        let order = ctx.display_order.lock().unwrap().clone();
+        let len = order.len();
         if len > 0 {
-            let index =
-                (*ctx.viewer.lock().unwrap() as i32 + direction).rem_euclid(len as i32) as usize;
-            ctx.view(index);
+            let current = *ctx.viewer.lock().unwrap();
+            let media = ctx.media.lock().unwrap();
+            let groups = ctx.result_groups.lock().unwrap();
+            let current_group = media.get(current).and_then(|m| groups.get(&m.key()));
+            let at = order.iter().position(|&i| {
+                i == current || current_group.is_some_and(|group| {
+                    media.get(i).and_then(|m| groups.get(&m.key())).is_some_and(|candidate| Arc::ptr_eq(group, candidate))
+                })
+            }).unwrap_or(0);
+            let index = (at as i32 + direction).rem_euclid(len as i32) as usize;
+            drop(groups);
+            drop(media);
+            ctx.view(order[index]);
+        }
+    });
+    let ctx = context.clone();
+    ui.on_next_source(move || {
+        let index = *ctx.viewer.lock().unwrap();
+        let media = ctx.media.lock().unwrap().get(index).cloned();
+        let group = media
+            .as_ref()
+            .and_then(|m| ctx.result_groups.lock().unwrap().get(&m.key()).cloned());
+        if let Some(media) = media
+            && let Some(group) = group
+        {
+            let position = group
+                .sources
+                .iter()
+                .position(|m| yasomi_engine::results::media_key(m) == media.key())
+                .unwrap_or(0);
+            let key = yasomi_engine::results::media_key(
+                &group.sources[(position + 1) % group.sources.len()],
+            );
+            let next = ctx
+                .media
+                .lock()
+                .unwrap()
+                .iter()
+                .position(|m| m.key() == key);
+            if let Some(next) = next {
+                ctx.view(next);
+            }
         }
     });
     let ctx = context.clone();
@@ -788,6 +1029,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_save_settings(move || {
         if let Some(ui) = ctx.ui.upgrade() {
             let mut preferences = ctx.preferences.lock().unwrap();
+            let cache_changed = preferences.media_cache_mb != ui.get_media_cache_mb()
+                || preferences.media_cache_ttl != ui.get_media_cache_ttl();
             preferences.private = ui.get_private_mode();
             preferences.performance = ui.get_performance_mode();
             preferences.reduced_motion = ui.get_reduced_motion();
@@ -800,9 +1043,25 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             preferences.filename_template = ui.get_filename_template().to_string();
             preferences.download_concurrency = ui.get_download_concurrency().max(1) as usize;
             preferences.auth_service = ui.get_auth_service().to_string();
+            preferences.result_ordering = if ui.get_result_ordering().is_empty() {
+                "Balanced".into()
+            } else {
+                ui.get_result_ordering().to_string()
+            };
+            preferences.presentation = ui.get_result_presentation();
+            preferences.visual_matching = ui.get_visual_matching();
+            preferences.media_cache_mb = ui.get_media_cache_mb();
+            preferences.media_cache_ttl = ui.get_media_cache_ttl();
             if let Err(error) = preferences.validate() {
                 ctx.status(error);
                 return;
+            }
+            if cache_changed {
+                let _ = yasomi_engine::api::configure_media_cache(
+                    preferences.media_cache_mb as usize * 1024 * 1024,
+                    preferences.media_cache_ttl as u64,
+                );
+                ctx.thumbnails.lock().unwrap().clear();
             }
             drop(preferences);
             ctx.persist_preferences();
@@ -854,6 +1113,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_filter_providers(move || ctx.provider_cards());
+    let ctx = context.clone();
+    ui.on_presentation_changed(move || {
+        if let Some(ui) = ctx.ui.upgrade() {
+            ui.invoke_save_settings();
+            *ctx.result_filter.lock().unwrap() = ui.get_result_provider_filter().to_string();
+            ctx.render(ctx.generation.load(Ordering::SeqCst));
+        }
+    });
+    let ctx = context.clone();
+    ui.on_clear_cache(move || {
+        let _ = yasomi_engine::api::clear_media_cache();
+        ctx.thumbnails.lock().unwrap().clear();
+        ctx.status("Public thumbnail cache cleared. Visible images may be loaded again.");
+        ctx.render(ctx.generation.load(Ordering::SeqCst));
+    });
     let ctx = context.clone();
     ui.on_filter_history(move || {
         if let Some(ui) = ctx.ui.upgrade() {
@@ -1132,6 +1406,98 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let live_timer = slint::Timer::default();
+    let presentation_timer = slint::Timer::default();
+    if std::env::args().any(|arg| arg == "--presentation-smoke") {
+        let ctx = context.clone();
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        presentation_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "Offline presentation smoke timed out at phase {}: {}",
+                    phase.get(),
+                    ui.get_status()
+                );
+                if phase.get() == 0 {
+                    ui.invoke_navigate(1);
+                    ui.set_heading("Offline fixture verification".into());
+                    ui.set_status("Synthetic metadata fixtures; no live provider call.".into());
+                    let base = Media {
+                        provider: "openverse".into(),
+                        id: "a".into(),
+                        title: "Fixture artwork".into(),
+                        author: Some("Alice".into()),
+                        source_url: "https://example.org/a".into(),
+                        original_url: Some("https://example.org/shared.jpg".into()),
+                        license: Some("by".into()),
+                        ..Default::default()
+                    };
+                    let mut second = base.clone();
+                    second.provider = "wikimedia".into();
+                    second.id = "b".into();
+                    second.author = Some("Bob".into());
+                    second.source_url = "https://example.org/b".into();
+                    let mut third = second.clone();
+                    third.id = "c".into();
+                    third.original_url = Some("https://example.org/other.jpg".into());
+                    let mut fourth = base.clone();
+                    fourth.provider = "artic".into();
+                    fourth.id = "d".into();
+                    fourth.original_url = Some("https://example.org/third.jpg".into());
+                    *ctx.media.lock().unwrap() = vec![base, second, third, fourth];
+                    ctx.render(ctx.generation.load(Ordering::SeqCst));
+                    phase.set(1);
+                } else if phase.get() == 1 && ctx.display_order.lock().unwrap().len() == 3 {
+                    ui.invoke_view(0);
+                    phase.set(2);
+                } else if phase.get() == 2 && ui.get_show_viewer() {
+                    assert_eq!(ui.get_viewer_group_count(), 2);
+                    assert!(
+                        ui.get_viewer_detail().contains("Alice")
+                            && ui.get_viewer_detail().contains("Bob")
+                    );
+                    ui.invoke_next_source();
+                    phase.set(3);
+                } else if phase.get() == 3 && *ctx.viewer.lock().unwrap() == 1 {
+                    ui.set_show_viewer(false);
+                    ui.set_result_presentation(1);
+                    ui.invoke_presentation_changed();
+                    phase.set(4);
+                } else if phase.get() == 4 && ui.get_section_headers().row_count() == 3 {
+                    ui.set_result_provider_filter("openverse".into());
+                    ui.invoke_presentation_changed();
+                    phase.set(5);
+                } else if phase.get() == 5 && ctx.display_order.lock().unwrap().len() == 1 {
+                    ui.set_result_provider_filter("".into());
+                    ui.set_result_presentation(2);
+                    ui.invoke_presentation_changed();
+                    ui.window().set_size(slint::LogicalSize::new(900., 720.));
+                    phase.set(6);
+                } else if phase.get() == 6
+                    && ui.get_section_headers().row_count() == 3
+                    && ui.get_grid_content_width() > ui.get_grid_width()
+                {
+                    phase.set(7);
+                    ui.set_media_cache_mb(0);
+                    ui.set_media_cache_ttl(0);
+                    ui.invoke_save_settings();
+                    assert_eq!(ctx.preferences.lock().unwrap().media_cache_mb, 0);
+                    ui.invoke_clear_cache();
+                    if let Some(path) = snapshot_argument() {
+                        save_snapshot(&ui, &path).expect("offline presentation snapshot");
+                    }
+                    let _ = ui.hide();
+                    let _ = slint::quit_event_loop();
+                }
+            },
+        );
+    }
     if std::env::args().any(|arg| arg == "--live-smoke") {
         context.preferences.lock().unwrap().download_directory = storage::data_dir()?
             .join("downloads")
@@ -1283,6 +1649,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     ui.run()?;
+    drop(presentation_timer);
+    drop(live_timer);
+    drop(animation_timer);
     let args: Vec<_> = std::env::args().collect();
     if let Some(pair) = args.windows(2).find(|p| p[0] == "--metrics") {
         let path = std::path::Path::new(&pair[1]);
@@ -1294,6 +1663,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::to_string_pretty(&*context.metrics.lock().unwrap())?,
         )?;
     }
+    drop(ui);
+    drop(context);
     Ok(())
 }
 
@@ -1384,6 +1755,15 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
     ui.set_filename_template(p.filename_template.clone().into());
     ui.set_download_concurrency(p.download_concurrency as i32);
     ui.set_auth_service(p.auth_service.clone().into());
+    ui.set_result_ordering(p.result_ordering.clone().into());
+    ui.set_result_presentation(p.presentation);
+    ui.set_visual_matching(p.visual_matching);
+    ui.set_media_cache_mb(p.media_cache_mb);
+    ui.set_media_cache_ttl(p.media_cache_ttl);
+    let _ = yasomi_engine::api::configure_media_cache(
+        p.media_cache_mb as usize * 1024 * 1024,
+        p.media_cache_ttl as u64,
+    );
     if let Some(color) = parse_accent(&p.accent) {
         ui.set_accent_color(color);
     }

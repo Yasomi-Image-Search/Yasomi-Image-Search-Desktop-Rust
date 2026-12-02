@@ -1,5 +1,17 @@
 # Native desktop verification
 
+## Presentation/cache follow-up
+
+The follow-up pins engine `4f19411a8ab3699342ea1dea620402a7ddb653bd`. Twenty deterministic native tests passed, including source identity/attribution, separate provider layouts, and optional rights-gated visual matching with explicit similarity labels. The actual software-rendered Slint offline presentation workflow exited 0 after checking duplicate source selection, attribution, provider tabs, grouped and side-by-side modes, resize and cache disable/clear. Fixtures are explicitly synthetic; this does not establish live API success. The screenshot is `docs/screenshots/presentation-software.png`. Repeated test actions during native shutdown exposed a hang; the test now enters a completed state before quitting and timers are dropped before the UI/context.
+
+Initial commit `38fe64c` passed Windows and Linux X11 CI (run `46880714485`). Headless Weston Wayland and presentation callback jobs have been added to the follow-up workflow; their results require a new runner execution. The benchmark and binary checksum below describe the initial checkpoint, not a rebuilt follow-up artifact.
+
+The rebuilt Windows release passed awaited software presentation/navigation, FemtoVG navigation and the real Openverse live workflow (all exit 0). Its size is 26,311,168 bytes and SHA-256 is `80a84d89ae1316733abf58ec59a1aae6186d198205e0243584243a7fa7bca8ce`. Updated native screenshots were inspected; the previous decorative sidebar glyphs have been replaced with plain labels. Strict Clippy and all 20 tests passed. The refreshed audit reports zero vulnerabilities, retaining upstream maintenance warnings, and the CycloneDX SBOM includes the pinned engine.
+
+One measured software release run is recorded in `docs/benchmarks/windows-presentation-software.json`: OS window handle 136 ms, event-loop readiness 11 ms, first response 51 ms, first thumbnail 82 ms, complete workflow 1,966 ms, sampled peak working set 62,312,448 bytes and process CPU 359.375 ms for 20 results. The same sampling/network/first-paint limitations as the initial measurement apply. These two runs do not establish a performance trend.
+
+## Initial checkpoint
+
 Verified locally on Windows with Rust 1.99.1 / MSVC and Slint 1.19.1, December 2, 2026. The engine is pinned to `3cc01b7265d2f549ad897d306d5ad69ec7985d0b`. These results describe the current development implementation, not a production release.
 
 | Check | Actual result |
