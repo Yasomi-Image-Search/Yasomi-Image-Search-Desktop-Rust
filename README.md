@@ -32,6 +32,8 @@ Set `SLINT_BACKEND=winit-software` for CPU rendering or `SLINT_BACKEND=winit-fem
 
 ## Verification
 
+Settings includes manual stable/prerelease update checks using the Installer's signed metadata verifier. An authenticated publisher public key must be provisioned at build time; unconfigured builds say so and disable checks. Release notes preserve package signing status and no package is silently executed. See [update configuration](docs/UPDATES.md).
+
 Balanced, local-relevance and provider-order controls feed source-preserving exact duplicate groups. Optional thumbnail similarity is restricted to permitted rights and labeled visually similar. Unified masonry, grouped sections, horizontal side-by-side sections and provider tabs retain every source attribution in the viewer. The in-memory encoded-thumbnail cache has working budget, expiry, disable and clear controls; provider restrictions remain enforced.
 
 Deterministic tests cover native image decoding, animation frames, layout bounds, migration preservation, account-content formatting, download path/policy boundaries, typed preferences and transactional backup merging. Native smoke modes use isolated temporary data, not the user's normal database.
@@ -51,6 +53,6 @@ On Windows, `tools/benchmark.ps1` runs the live workload and samples working set
 
 ## Remaining work
 
-This is an active development build. The current result metadata window is bounded to 180 items; refine the query at the bound. Provider-specific retry controls, advanced supported filters, custom collection covers, image-to-clipboard support, system tray integration, signed update notifications and complete diagnostics/settings are still being expanded. OS reduced-motion discovery and full accessibility/input-device QA need platform validation. Pinterest write actions are disabled until explicit permission escalation and confirmation flows exist. macOS, extended low-memory browsing, GPU utilization and Linux Wayland have not been verified locally.
+This is an active development build. The current result metadata window is bounded to 180 items; refine the query at the bound. Provider-specific retry controls, advanced supported filters, custom collection covers, image-to-clipboard support, system tray integration and complete diagnostics/settings are still being expanded. Production update trust/signing is unconfigured. OS reduced-motion discovery and full accessibility/input-device QA need platform validation. Pinterest write actions are disabled until explicit permission escalation and confirmation flows exist. macOS, extended low-memory browsing, GPU utilization and Linux Wayland have not been verified locally.
 
 The [provider matrix](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine/blob/main/PROVIDERS.md) distinguishes working adapters, browser access, credentials and approval. Artwork remains its creators' property. Project code is GPL-3.0-or-later; Slint is used under its GPLv3 option. Preserve the GPL and dependency notices when distributing builds.

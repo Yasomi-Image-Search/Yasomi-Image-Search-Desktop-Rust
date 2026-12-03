@@ -1,5 +1,13 @@
 # Native desktop verification
 
+## Signed-update and account-lifecycle follow-up
+
+The client now pins Engine `3a09aecdad8b2847bfdbc9656372db5adafe453a` and Installer update verifier `8a1e0d2edf6d9dca8561940e2f4d07ae426ba818`. Strict Clippy and 23 native tests passed, including a queued connection cancelled before persistence, publisher-key validation, platform-specific update notices and update-channel preference round trips. Software debug navigation/update-unconfigured, presentation and live Openverse workflows passed with awaited exit 0 immediately before the final engine lifecycle pin. A rebuilt release is checked separately below when available.
+
+The manual update checker has no configured production trust anchor or live signed release, so tests do not claim a production update. Pinterest account access still requires approved credentials; no live Pinterest login is claimed. Native cancellation and persistence checks complement the engine's actual Windows vault lifecycle regression.
+
+Linux CI now explicitly builds on Ubuntu 22.04 to avoid requiring the newer glibc from a floating latest runner. Both X11 and headless Weston Wayland paths remain in CI; success and artifact portability require the actual new runner result. Local execution is Windows only.
+
 ## Presentation/cache follow-up
 
 The follow-up pins engine `4f19411a8ab3699342ea1dea620402a7ddb653bd`. Twenty deterministic native tests passed, including source identity/attribution, separate provider layouts, and optional rights-gated visual matching with explicit similarity labels. The actual software-rendered Slint offline presentation workflow exited 0 after checking duplicate source selection, attribution, provider tabs, grouped and side-by-side modes, resize and cache disable/clear. Fixtures are explicitly synthetic; this does not establish live API success. The screenshot is `docs/screenshots/presentation-software.png`. Repeated test actions during native shutdown exposed a hang; the test now enters a completed state before quitting and timers are dropped before the UI/context.

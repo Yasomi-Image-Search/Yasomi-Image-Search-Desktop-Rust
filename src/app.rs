@@ -747,6 +747,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         presentation_slots: Arc::new(tokio::sync::Semaphore::new(1)),
     };
     let account_manager = crate::accounts::Manager::bind(&ui, context.runtime.handle().clone());
+    crate::updates::bind(&ui, context.runtime.handle().clone());
     let metrics = context.metrics.clone();
     slint::Timer::single_shot(Duration::ZERO, move || {
         metrics.lock().unwrap().startup_event_loop_ms = Some(boot.elapsed().as_millis())
@@ -1059,6 +1060,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             preferences.visual_matching = ui.get_visual_matching();
             preferences.media_cache_mb = ui.get_media_cache_mb();
             preferences.media_cache_ttl = ui.get_media_cache_ttl();
+            preferences.update_channel = ui.get_update_channel().to_string();
             if let Err(error) = preferences.validate() {
                 ctx.status(error);
                 return;
@@ -1394,6 +1396,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 assert_eq!(ui.get_heading(), "NASA Image and Video Library");
                 ui.invoke_navigate(6);
                 assert_eq!(ui.get_page(), 6);
+                if !ui.get_update_configured() {
+                    ui.invoke_check_updates();
+                    assert!(ui.get_update_status().contains("unconfigured"));
+                    assert!(!ui.get_update_busy());
+                }
                 ui.set_performance_mode(true);
                 ui.window().set_size(slint::LogicalSize::new(900., 620.));
                 let weak = ui.as_weak();
@@ -1767,6 +1774,7 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
     ui.set_visual_matching(p.visual_matching);
     ui.set_media_cache_mb(p.media_cache_mb);
     ui.set_media_cache_ttl(p.media_cache_ttl);
+    ui.set_update_channel(p.update_channel.clone().into());
     let _ = yasomi_engine::api::configure_media_cache(
         p.media_cache_mb as usize * 1024 * 1024,
         p.media_cache_ttl as u64,

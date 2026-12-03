@@ -21,6 +21,8 @@ pub struct Manager {
     bookmark: Mutex<Option<String>>,
     operation: Mutex<String>,
     board: Mutex<String>,
+    persistence: Mutex<()>,
+    saved_generations: Mutex<std::collections::HashMap<String, u64>>,
 }
 impl Manager {
     pub fn bind(ui: &AppWindow, runtime: tokio::runtime::Handle) -> Arc<Self> {
@@ -35,6 +37,8 @@ impl Manager {
             bookmark: Mutex::default(),
             operation: Mutex::default(),
             board: Mutex::default(),
+            persistence: Mutex::default(),
+            saved_generations: Mutex::default(),
         });
         let m = manager.clone();
         ui.on_connect_account(move || {
@@ -72,9 +76,10 @@ impl Manager {
             }
         });
         let m = manager.clone();
-        manager.runtime.spawn(async move {
-            match tokio::task::spawn_blocking(storage::account_profiles).await {
-                Ok(Ok(profiles)) => {
+        manager.runtime.spawn_blocking(move || {
+            let _gate = m.persistence.lock().unwrap();
+            match storage::account_profiles() {
+                Ok(profiles) => {
                     *m.profiles.lock().unwrap() = profiles;
                     m.refresh_names();
                 }
@@ -96,6 +101,8 @@ impl Manager {
         });
     }
     fn refresh_names(&self) {
+        let expected = self.generation.load(Ordering::SeqCst);
+        let generation = self.generation.clone();
         let names = self
             .profiles
             .lock()
@@ -104,7 +111,9 @@ impl Manager {
             .map(|p| p.username.clone().into())
             .collect::<Vec<_>>();
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
-            ui.set_account_names(ModelRc::new(VecModel::from(names)))
+            if generation.load(Ordering::SeqCst) == expected {
+                ui.set_account_names(ModelRc::new(VecModel::from(names)));
+            }
         });
     }
     pub fn clear(&self) {
@@ -140,12 +149,9 @@ impl Manager {
                     if let Some(tokens)=transaction.poll(&cancel).await.map_err(|e|e.to_string())?{
                         let client=PinterestClient::new(tokens).map_err(|e|e.to_string())?;
                         let profile=client.profile(&cancel).await.map_err(|e|e.to_string())?;
-                        let saved=profile.clone();let service=transaction.service().to_owned();
-                        tokio::task::spawn_blocking(move||client.save(&saved,&service)).await.map_err(|_|"Credential worker stopped")?.map_err(|e|e.to_string())?;
-                        if !manager.current(generation){return Err("Connection superseded".into());}
-                        let mut profiles=manager.profiles.lock().unwrap().clone();profiles.retain(|p|p.id!=profile.id);profiles.push(profile.clone());
-                        let saved=profiles.clone();tokio::task::spawn_blocking(move||storage::save_account_profiles(&saved)).await.map_err(|_|"Profile worker stopped")??;
-                        {let _guard=manager.cancel.lock().unwrap();if !manager.current(generation){return Err("Connection superseded".into());}*manager.profiles.lock().unwrap()=profiles;*manager.active.lock().unwrap()=profile.id;}manager.refresh_names();
+                        let saved=profile.clone();let service=transaction.service().to_owned();let commit=manager.clone();
+                        tokio::task::spawn_blocking(move||commit.commit_connection(generation,client,saved,&service)).await.map_err(|_|"Credential worker stopped")??;
+                        manager.refresh_names();
                         return Ok::<_,String>(format!("Connected {}. Tokens are held by the operating-system credential vault.",profile.username));
                     }
                     tokio::select!{_=cancel.cancelled()=>return Err("Connection cancelled".into()),_=tokio::time::sleep(std::time::Duration::from_secs(2))=>{}}
@@ -154,6 +160,62 @@ impl Manager {
             }.await;
             if manager.current(generation){manager.message_for(generation,result.unwrap_or_else(|e|format!("Pinterest connection unavailable: {e}")));}
         });
+    }
+    fn commit_connection(
+        &self,
+        generation: u64,
+        client: PinterestClient,
+        profile: AccountProfile,
+        service: &str,
+    ) -> Result<(), String> {
+        // Only credential workers take this gate; UI cancellation remains immediate.
+        let _gate = self.persistence.lock().unwrap();
+        if !self.current(generation) {
+            return Err("Connection superseded".into());
+        }
+        let previous_profiles = self.profiles.lock().unwrap().clone();
+        let previous = yasomi_engine::auth::CredentialVault::get("pinterest", &profile.id);
+        if previous_profiles.iter().any(|p| p.id == profile.id) && previous.is_err() {
+            return Err(
+                "Existing credentials are unavailable; reconnect did not replace them".into(),
+            );
+        }
+        let previous = previous.ok();
+        client.save(&profile, service).map_err(|e| e.to_string())?;
+        let mut profiles = previous_profiles.clone();
+        profiles.retain(|p| p.id != profile.id);
+        profiles.push(profile.clone());
+        let result = (|| {
+            if !self.current(generation) {
+                return Err("Connection superseded".into());
+            }
+            storage::save_account_profiles(&profiles)?;
+            let _guard = self.cancel.lock().unwrap();
+            if !self.current(generation) {
+                return Err("Connection superseded".into());
+            }
+            *self.profiles.lock().unwrap() = profiles;
+            *self.active.lock().unwrap() = profile.id.clone();
+            self.saved_generations
+                .lock()
+                .unwrap()
+                .insert(profile.id.clone(), generation);
+            Ok(())
+        })();
+        if result.is_err() {
+            let restored = if let Some(previous) = previous {
+                yasomi_engine::auth::CredentialVault::set("pinterest", &profile.id, &previous)
+            } else {
+                yasomi_engine::auth::CredentialVault::remove("pinterest", &profile.id)
+            };
+            if restored.is_err() || storage::save_account_profiles(&previous_profiles).is_err() {
+                self.message(
+                    "Connection rollback failed. Review stored accounts before reconnecting.",
+                );
+                return Err("Could not restore the previous account state".into());
+            }
+        }
+        result
     }
     fn switch(self: &Arc<Self>, index: usize) {
         let Some(profile) = self.profiles.lock().unwrap().get(index).cloned() else {
@@ -188,13 +250,16 @@ impl Manager {
             return;
         };
         self.clear();
+        let generation = self.generation.load(Ordering::SeqCst);
         self.active.lock().unwrap().clear();
         let manager = self.clone();
         self.runtime.spawn_blocking(move||{
-            if let Err(error)=yasomi_engine::auth::CredentialVault::remove("pinterest",&profile.id){manager.message(error.to_string());return;}
+            let _gate=manager.persistence.lock().unwrap();
+            if manager.saved_generations.lock().unwrap().get(&profile.id).is_some_and(|&saved|saved>generation){return;}
+            if let Err(error)=yasomi_engine::auth::CredentialVault::remove("pinterest",&profile.id){manager.message_for(generation,error.to_string());return;}
             let mut profiles=manager.profiles.lock().unwrap().clone();profiles.retain(|p|p.id!=profile.id);
-            if let Err(error)=storage::save_account_profiles(&profiles){manager.message(error);return;}
-            *manager.profiles.lock().unwrap()=profiles;manager.refresh_names();manager.message("Account disconnected from this device. Review authorization on Pinterest to revoke provider access.");
+            if let Err(error)=storage::save_account_profiles(&profiles){manager.message_for(generation,error);return;}
+            *manager.profiles.lock().unwrap()=profiles;manager.refresh_names();manager.message_for(generation,"Account disconnected from this device. Review authorization on Pinterest to revoke provider access.");
         });
     }
     fn render(&self, filter: &str) {
@@ -299,6 +364,53 @@ fn format_item(item: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_queued_connection_cannot_persist_after_cancellation() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let manager = Manager {
+            ui: slint::Weak::default(),
+            runtime: runtime.handle().clone(),
+            profiles: Mutex::default(),
+            active: Mutex::default(),
+            generation: Arc::new(AtomicU64::new(1)),
+            cancel: Mutex::new(CancellationToken::new()),
+            content: Mutex::default(),
+            bookmark: Mutex::default(),
+            operation: Mutex::default(),
+            board: Mutex::default(),
+            persistence: Mutex::default(),
+            saved_generations: Mutex::default(),
+        };
+        let client = PinterestClient::new(yasomi_engine::accounts::TokenSet {
+            access_token: "synthetic-test-token".into(),
+            refresh_token: None,
+            token_type: "bearer".into(),
+            expires_in: 60,
+            scope: String::new(),
+            refresh_token_expires_in: None,
+        })
+        .unwrap();
+        let profile = AccountProfile {
+            id: "test-stale".into(),
+            username: "fixture".into(),
+            avatar_url: None,
+        };
+        let gate = manager.persistence.lock().unwrap();
+        let (ready, waiting) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                ready.send(()).unwrap();
+                manager.commit_connection(1, client, profile, "invalid-test-service")
+            });
+            waiting.recv().unwrap();
+            manager.generation.store(2, Ordering::SeqCst);
+            drop(gate);
+            assert_eq!(worker.join().unwrap().unwrap_err(), "Connection superseded");
+        });
+        assert!(manager.profiles.lock().unwrap().is_empty());
+    }
     #[test]
     fn account_content_is_human_readable_and_unknowns_stay_unknown() {
         assert_eq!(

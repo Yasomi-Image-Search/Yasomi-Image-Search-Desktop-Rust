@@ -28,6 +28,7 @@ pub struct Preferences {
     pub visual_matching: bool,
     pub media_cache_mb: i32,
     pub media_cache_ttl: i32,
+    pub update_channel: String,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -54,11 +55,15 @@ impl Default for Preferences {
             visual_matching: false,
             media_cache_mb: 32,
             media_cache_ttl: 300,
+            update_channel: "Stable".into(),
         }
     }
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.update_channel.as_str(), "Stable" | "Prerelease") {
+            return Err("Choose the stable or prerelease update channel".into());
+        }
         if !matches!(
             self.result_ordering.as_str(),
             "Balanced" | "Local relevance" | "Provider order"
@@ -619,6 +624,7 @@ mod tests {
             light: true,
             private: true,
             pinned: vec!["openverse".into()],
+            update_channel: "Prerelease".into(),
             ..Default::default()
         };
         p.validate().unwrap();
@@ -627,6 +633,7 @@ mod tests {
         let decoded: Preferences = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.columns, 6);
         assert_eq!(decoded.pinned, p.pinned);
+        assert_eq!(decoded.update_channel, "Prerelease");
         assert!(decoded.light && decoded.private);
         assert!(serde_json::from_str::<Preferences>("{\"access_token\":\"secret\"}").is_err());
     }

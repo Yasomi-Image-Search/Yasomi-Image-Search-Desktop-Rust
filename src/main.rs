@@ -11,6 +11,7 @@ mod layout;
 mod models;
 mod presentation;
 mod storage;
+mod updates;
 slint::include_modules!();
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

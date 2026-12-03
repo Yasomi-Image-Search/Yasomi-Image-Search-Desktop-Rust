@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -49,7 +49,7 @@ jobs:
           export WAYLAND_DISPLAY=wayland-yasomi
           export WINIT_UNIX_BACKEND=wayland
           unset DISPLAY
-          weston --backend=headless --socket="$WAYLAND_DISPLAY" --idle-time=0 --log=target/weston.log &
+          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --idle-time=0 --log=target/weston.log &
           compositor=$!
           trap 'kill "$compositor" 2>/dev/null || true' EXIT
           for attempt in {1..100}; do

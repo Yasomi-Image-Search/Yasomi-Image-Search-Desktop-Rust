@@ -73,6 +73,13 @@ export component AppWindow inherits Window {
     callback presentation-changed;
     callback clear-cache;
     callback next-source;
+    in-out property <string> update-channel: "Stable";
+    in-out property <bool> update-configured: false;
+    in-out property <bool> update-busy: false;
+    in-out property <string> update-status;
+    in-out property <string> update-notes;
+    callback check-updates;
+    callback open-releases;
     callback export-backup;
     callback restore-backup;
     callback filter-history;
@@ -365,6 +372,14 @@ export component AppWindow inherits Window {
                     Action {label:"Disable retention";activated=>{root.media-cache-ttl=0;root.save-settings();}}
                     Action {label:"Clear image cache";activated=>{root.clear-cache();}}
                 }
+                Text {text:"Updates";color:Theme.text;font-size:18px;font-weight:600;}
+                HorizontalLayout {
+                    ComboBox {model:["Stable","Prerelease"];current-value <=> root.update-channel;selected(value)=>{root.save-settings();}}
+                    Action {label:root.update-busy?"Checking…":"Check updates";enabled:root.update-configured && !root.update-busy;activated=>{root.check-updates();}}
+                    Action {label:"Release packages";activated=>{root.open-releases();}}
+                }
+                Text {text:root.update-status;color:Theme.muted;wrap:word-wrap;}
+                if update-notes != "" : ScrollView {max-height:180px;Text {text:root.update-notes;color:Theme.text;wrap:word-wrap;}}
                 Text { text: "Renderer: GPU (FemtoVG), with CPU fallback.\nFor CPU-only rendering, launch with SLINT_BACKEND=winit-software.\nNo telemetry. No Yasomi account. Credentials are never exported.\nGPL-3.0-or-later · Slint GPLv3 · Engine protocol 1"; color: Theme.muted; wrap: word-wrap; font-size: 13px; }
                 Rectangle { vertical-stretch: 1; }
             } }
