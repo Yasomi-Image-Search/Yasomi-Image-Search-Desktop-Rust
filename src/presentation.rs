@@ -152,18 +152,24 @@ mod tests {
     #[test]
     fn optional_visual_matching_requires_permitted_rights_and_labels_similarity() {
         let a = Media {
-            provider: "openverse".into(), id: "a".into(),
-            source_url: "https://example.org/a".into(), license: Some("CC0-1.0".into()),
+            provider: "openverse".into(),
+            id: "a".into(),
+            source_url: "https://example.org/a".into(),
+            license: Some("CC0-1.0".into()),
             ..Default::default()
         };
         let mut b = a.clone();
-        b.provider = "wikimedia".into(); b.id = "b".into();
+        b.provider = "wikimedia".into();
+        b.id = "b".into();
         b.source_url = "https://example.org/b".into();
         let pixels = HashMap::from([
             (a.key(), (9, 8, Arc::new(vec![128; 9 * 8 * 4]))),
             (b.key(), (9, 8, Arc::new(vec![128; 9 * 8 * 4]))),
         ]);
-        let p = Preferences { visual_matching: true, ..Default::default() };
+        let p = Preferences {
+            visual_matching: true,
+            ..Default::default()
+        };
         let groups = prepare(&[a.clone(), b.clone()], &p, "", &[], &pixels).unwrap();
         assert_eq!(groups.len(), 1);
         assert!(groups[0].group.visually_similar);

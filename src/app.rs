@@ -926,11 +926,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let media = ctx.media.lock().unwrap();
             let groups = ctx.result_groups.lock().unwrap();
             let current_group = media.get(current).and_then(|m| groups.get(&m.key()));
-            let at = order.iter().position(|&i| {
-                i == current || current_group.is_some_and(|group| {
-                    media.get(i).and_then(|m| groups.get(&m.key())).is_some_and(|candidate| Arc::ptr_eq(group, candidate))
+            let at = order
+                .iter()
+                .position(|&i| {
+                    i == current
+                        || current_group.is_some_and(|group| {
+                            media
+                                .get(i)
+                                .and_then(|m| groups.get(&m.key()))
+                                .is_some_and(|candidate| Arc::ptr_eq(group, candidate))
+                        })
                 })
-            }).unwrap_or(0);
+                .unwrap_or(0);
             let index = (at as i32 + direction).rem_euclid(len as i32) as usize;
             drop(groups);
             drop(media);
