@@ -2,6 +2,10 @@ export global Theme {
     in property <bool> performance: false;
     in property <bool> light: false;
     in-out property <color> accent: #8b5cf6;
+    in-out property <color> primary: #7c3aed;
+    in-out property <color> primary-text: #ffffff;
+    out property <color> focus: light ? #5b21b6 : #c4a8ff;
+    out property <color> hover: light ? #d8cce8 : #251a35;
     out property <color> background: light ? #f5f2fa : #000000;
     out property <color> surface: light ? #e9e3f0 : #101014;
     out property <color> elevated: #18141f;

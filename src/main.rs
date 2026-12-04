@@ -6,7 +6,9 @@
 mod accounts;
 mod animation;
 mod app;
+mod colors;
 mod downloads;
+mod fonts;
 mod layout;
 mod models;
 mod presentation;

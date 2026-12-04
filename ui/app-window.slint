@@ -1,4 +1,4 @@
-import { LineEdit, ScrollView, ListView, VerticalBox, HorizontalBox, CheckBox, ComboBox } from "std-widgets.slint";
+import { LineEdit, ScrollView, ListView, VerticalBox, HorizontalBox, CheckBox, ComboBox, Palette } from "std-widgets.slint";
 import { Theme } from "design/theme.slint";
 import { Action, GlassPanel } from "components/controls.slint";
 export struct ProviderCard { id: string, name: string, category: string, status: string, usable: bool }
@@ -12,7 +12,7 @@ export component AppWindow inherits Window {
     icon: @image-url("../assets/logo.png");
     preferred-width: 1240px; preferred-height: 820px; min-width: 740px; min-height: 580px;
     background: Theme.background;
-    default-font-family: "Segoe UI";
+    default-font-family: "Noto Sans";
     in-out property <int> page: 0;
     in-out property <string> query;
     in-out property <string> heading: "Find your next inspiration.";
@@ -35,6 +35,8 @@ export component AppWindow inherits Window {
     in-out property <int> download-concurrency: 2;
     in property <[DownloadCard]> download-jobs;
     in-out property <color> accent-color <=> Theme.accent;
+    in-out property <color> primary-color <=> Theme.primary;
+    in-out property <color> primary-text-color <=> Theme.primary-text;
     in-out property <string> selected-provider-id;
     in-out property <bool> provider-pinned: false;
     in-out property <bool> provider-hidden: false;
@@ -133,19 +135,20 @@ export component AppWindow inherits Window {
     in-out property <string> local-summary;
     changed performance-mode => { Theme.performance = root.performance-mode || root.reduced-motion; }
     changed reduced-motion => { Theme.performance = root.performance-mode || root.reduced-motion; }
-    changed light-theme => { Theme.light = root.light-theme; }
+    changed light-theme => { Theme.light = root.light-theme; Palette.color-scheme = root.light-theme ? ColorScheme.light : ColorScheme.dark; }
+    init => {Palette.color-scheme = ColorScheme.dark;}
 
     HorizontalLayout {
         spacing: 0px;
         Rectangle {
-            width: 190px; background: #080808;
+            width: 190px; background: Theme.light ? #e9e3f0 : #080808;
             VerticalLayout {
                 padding: 18px; spacing: 9px;
                 HorizontalLayout { height: 58px; spacing: 7px;
                     Image { source: @image-url("../assets/logo.png"); width: 35px; height: 35px; image-fit: contain; }
-                    Text { text: "yasomi"; color: #c4a8ff; font-size: 29px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: "yasomi"; color: Theme.light ? #5b21b6 : #c4a8ff; font-size: 29px; font-weight: 700; vertical-alignment: center; }
                 }
-                Text { text: "YOUR DISCOVERY SPACE"; color: #70677b; font-size: 9px; height: 24px; }
+                Text { text: "YOUR DISCOVERY SPACE"; color: Theme.muted; font-size: 9px; height: 24px; }
                 Action { label: "Discover"; primary: page == 0; activated => { root.navigate(0); } }
                 Action { label: "Hybrid Search"; primary: page == 1; activated => { root.navigate(1); } }
                 Action { label: "Favorites"; primary: page == 2; activated => { root.navigate(2); } }
@@ -155,15 +158,15 @@ export component AppWindow inherits Window {
                 Action { label: "Accounts"; primary: page == 5; activated => { root.navigate(5); } }
                 Rectangle { vertical-stretch: 1; }
                 Action { label: "Settings"; primary: page == 6; activated => { root.navigate(6); } }
-                Text { text: "RUST + SLINT\nLocal by design · v0.1.0"; color: #70677b; font-size: 10px; height: 44px; }
+                Text { text: "RUST + SLINT\nLocal by design · v0.1.0"; color: Theme.muted; font-size: 10px; height: 44px; }
             }
         }
         VerticalLayout {
             padding: 30px; spacing: 18px;
             HorizontalLayout {
-                Text { text: root.page == 0 ? "DISCOVER / SOURCES" : "YOUR SPACE / " + root.heading; color: #a78bfa; font-size: 11px; vertical-alignment: center; }
+                Text { text: root.page == 0 ? "DISCOVER / SOURCES" : "YOUR SPACE / " + root.heading; color: Theme.light ? #5b21b6 : #a78bfa; font-size: 11px; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: root.private-mode ? "●  Private session" : (root.safe-only ? "●  Safe search" : "○  Includes unrated media"); color: #a1a1aa; font-size: 11px; }
+                Text { text: root.private-mode ? "●  Private session" : (root.safe-only ? "●  Safe search" : "○  Includes unrated media"); color: Theme.muted; font-size: 11px; }
             }
             Text { text: root.heading; color: Theme.text; font-size: 31px; font-weight: 700; height: 45px; }
             Text { text: root.status; color: Theme.muted; font-size: 13px; wrap: word-wrap; min-height: 32px; }
@@ -172,8 +175,8 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     padding: 22px; spacing: 20px;
                     VerticalLayout {
-                        Text { text: "One thought. Many perspectives."; color: #f5f5f5; font-size: 21px; font-weight: 600; }
-                        Text { text: "Search supported sources together with Hybrid Search."; color: #b6a7c7; font-size: 12px; wrap: word-wrap; }
+                        Text { text: "One thought. Many perspectives."; color: Theme.text; font-size: 21px; font-weight: 600; }
+                        Text { text: "Search supported sources together with Hybrid Search."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                     }
                     Action { label: "Explore Hybrid  →"; primary: true; min-width: 170px; activated => { root.navigate(1); } }
                 }
@@ -204,16 +207,20 @@ export component AppWindow inherits Window {
                         spacing: 12px; height: 128px;
                         for item in row.cards : GlassPanel {
                             horizontal-stretch: 1;
+                            border-width: provider-focus.has-focus ? 3px : 1px;
+                            border-color: provider-focus.has-focus ? Theme.focus : Theme.border;
                             VerticalLayout {
                                 padding: 16px; spacing: 8px;
                                 Text { text: item.name; color: Theme.text; font-size: 17px; font-weight: 600; }
                                 Text { text: item.category; color: Theme.muted; font-size: 11px; }
-                                Text { text: item.status + "   →"; color: item.usable ? #a78bfa : #82778d; font-size: 11px; }
+                                Text { text: item.status + "   →"; color: Theme.light ? #5b21b6 : (item.usable ? #a78bfa : Theme.muted); font-size: 11px; }
                             }
                             TouchArea { clicked => { root.select-provider(item.id); } }
                             forward-focus: provider-focus;
                             provider-focus := FocusScope { key-pressed(event) => { if event.text == "\n" || event.text == " " { root.select-provider(item.id); return accept; } return reject; } }
                             accessible-role: button; accessible-label: item.name + ", " + item.status;
+                            accessible-id: "provider-" + item.id;
+                            accessible-action-default => {root.select-provider(item.id);}
                         }
                     }
                 }
@@ -243,6 +250,12 @@ export component AppWindow inherits Window {
                     for header in root.section-headers : Text {text:header.title;color:Theme.accent;font-size:15px;font-weight:600;x:header.px*1px;y:header.py*1px;height:30px;}
                     for item in root.media-cards : GlassPanel {
                             clip: true;
+                            border-width: media-focus.has-focus ? 3px : 1px;
+                            border-color: media-focus.has-focus ? Theme.focus : Theme.border;
+                            accessible-role: button;
+                            accessible-label: "Open " + item.title + ", " + item.subtitle;
+                            accessible-id: "media-" + item.index;
+                            accessible-action-default => {root.view(item.index);}
                             x: item.px * 1px; y: item.py * 1px;
                             width: item.card-width * 1px; height: item.card-height * 1px;
                             VerticalLayout {
@@ -255,7 +268,7 @@ export component AppWindow inherits Window {
                                 Text { text: item.title; color: Theme.text; font-size: 12px; overflow: elide; }
                                 HorizontalLayout {
                                     Text { text: item.subtitle; color: Theme.light ? #5b21b6 : #a78bfa; font-size: 10px; overflow: elide; }
-                                    Action { label: item.favorite ? "♥" : "♡"; min-width: 34px; height: 28px; activated => { root.favorite(item.index); } }
+                                    Action { label: item.favorite ? "♥" : "♡";accessibility-label:(item.favorite ? "Remove favorite: " : "Add favorite: ")+item.title; min-width: 34px; height: 28px; activated => { root.favorite(item.index); } }
                                 }
                             }
                             forward-focus: media-focus;
@@ -274,7 +287,7 @@ export component AppWindow inherits Window {
                     Action { label: "Rename"; activated => { root.rename-collection(root.collection-name,root.new-collection-name); } }
                 }
                 Text { text: "Save inspiration locally. Collections and favorites stay on this device."; color: Theme.muted; wrap: word-wrap; }
-                ScrollView { Text { text: root.local-summary; color: #a78bfa; wrap: word-wrap; } }
+                ScrollView { Text { text: root.local-summary; color: Theme.light ? #5b21b6 : #a78bfa; wrap: word-wrap; } }
                 Rectangle { vertical-stretch: 1; }
             }
             if page == 4 : VerticalLayout {
@@ -392,7 +405,7 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 Text { text: root.viewer-title; color: #f5f5f5; font-size: 23px; overflow: elide; }
                 if viewer-group-count > 1 : Action {min-width:250px;label:root.viewer-group-label+" · next source";activated=>{root.next-source();}}
-                Action { label: "Close  ×"; activated => { root.show-viewer = false; root.zoom = 1; } }
+                Action { accessible-id:"viewer-close";label: "Close  ×"; activated => { root.show-viewer = false; root.zoom = 1; } }
             }
             ScrollView { Image { source: root.viewer-image; image-fit: contain; width: (root.width - 80px) * root.zoom; height: (root.height - 230px) * root.zoom; } }
             ScrollView { max-height: 110px; Text { text: root.viewer-detail; color: #bba8cf; wrap: word-wrap; } }

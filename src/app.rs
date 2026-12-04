@@ -713,6 +713,7 @@ fn decode_scaled(bytes: &[u8], width: u32, height: u32) -> Result<(u32, u32, Vec
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let boot = std::time::Instant::now();
+    crate::fonts::initialize()?;
     let ui = AppWindow::new()?;
     let providers: Vec<Provider> = serde_json::from_str(&yasomi_engine::api::providers_json())?;
     let context = Context {
@@ -1081,6 +1082,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(ui) = ctx.ui.upgrade() {
             if let Some(color) = parse_accent(&ui.get_custom_accent()) {
                 ui.set_accent_color(color);
+                let (background, foreground) = crate::colors::primary(color);
+                ui.set_primary_color(background);
+                ui.set_primary_text_color(foreground);
             } else {
                 ctx.status("Accent colors must use #RRGGBB.");
             }
@@ -1402,6 +1406,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     assert!(!ui.get_update_busy());
                 }
                 ui.set_performance_mode(true);
+                if std::env::args().any(|a| a == "--light-smoke") {
+                    ui.set_light_theme(true);
+                    ui.set_custom_accent("#FFFFFF".into());
+                    ui.invoke_apply_appearance();
+                    assert_eq!(
+                        ui.get_primary_text_color(),
+                        slint::Color::from_rgb_u8(0, 0, 0)
+                    );
+                }
                 ui.window().set_size(slint::LogicalSize::new(900., 620.));
                 let weak = ui.as_weak();
                 slint::Timer::single_shot(Duration::from_millis(200), move || {
@@ -1421,6 +1434,51 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let live_timer = slint::Timer::default();
     let presentation_timer = slint::Timer::default();
+    if std::env::args().any(|arg| arg == "--ui-automation-smoke") {
+        let ctx = context.clone();
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        presentation_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(30),
+                    "UI Automation did not complete navigation at phase {}",
+                    phase.get()
+                );
+                match phase.get() {
+                    0 if ui.get_page() == 1 => {
+                        *ctx.media.lock().unwrap() = vec![Media {
+                            provider: "openverse".into(),
+                            id: "accessibility-fixture".into(),
+                            title: "Accessibility fixture".into(),
+                            source_url: "https://example.org/fixture".into(),
+                            ..Default::default()
+                        }];
+                        ctx.render(ctx.generation.load(Ordering::SeqCst));
+                        phase.set(1);
+                    }
+                    1 if ui.get_show_viewer() => phase.set(2),
+                    2 if !ui.get_show_viewer() => phase.set(3),
+                    3 if ui.get_page() == 0 => phase.set(4),
+                    4 if ui.get_page() == 7 && ui.get_heading() == "Pinterest" => phase.set(5),
+                    5 if ui.get_page() == 6 => {
+                        phase.set(6);
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path).expect("UI Automation native snapshot");
+                        }
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
+                    _ => {}
+                }
+            },
+        );
+    }
     if std::env::args().any(|arg| arg == "--presentation-smoke") {
         let ctx = context.clone();
         let started = std::time::Instant::now();
@@ -1781,6 +1839,9 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
     );
     if let Some(color) = parse_accent(&p.accent) {
         ui.set_accent_color(color);
+        let (background, foreground) = crate::colors::primary(color);
+        ui.set_primary_color(background);
+        ui.set_primary_text_color(foreground);
     }
 }
 

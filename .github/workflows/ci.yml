@@ -39,6 +39,10 @@ jobs:
         if: runner.os == 'Linux'
         run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --presentation-smoke --snapshot docs/screenshots/ci-presentation.png
         working-directory: desktop
+      - name: Native embedded fonts (Linux X11)
+        if: runner.os == 'Linux'
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --no-system-fonts --light-smoke --snapshot docs/screenshots/ci-embedded-font.png
+        working-directory: desktop
       - name: Native software renderer (headless Wayland)
         if: runner.os == 'Linux'
         shell: bash
@@ -57,7 +61,7 @@ jobs:
             sleep 0.1
           done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-          timeout 60s env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --snapshot docs/screenshots/ci-wayland.png
+          timeout 60s env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --no-system-fonts --snapshot docs/screenshots/ci-wayland.png
       - name: Native presentation callbacks (Windows)
         if: runner.os == 'Windows'
         working-directory: desktop
@@ -65,6 +69,10 @@ jobs:
           $env:SLINT_BACKEND='winit-software'
           $process=Start-Process -FilePath './target/release/yasomi-desktop.exe' -ArgumentList '--presentation-smoke','--snapshot','docs/screenshots/ci-presentation.png' -PassThru -Wait -WindowStyle Hidden
           if($process.ExitCode -ne 0){exit $process.ExitCode}
+      - name: Native Windows assistive activation
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: powershell.exe -NoProfile -File tools/accessibility-smoke.ps1 -Executable target/release/yasomi-desktop.exe
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: native-desktop-${{ runner.os }}
@@ -74,6 +82,8 @@ jobs:
             desktop/docs/screenshots/ci-software.png
             desktop/docs/screenshots/ci-presentation.png
             desktop/docs/screenshots/ci-wayland.png
+            desktop/docs/screenshots/ci-embedded-font.png
+            desktop/docs/screenshots/accessibility-settings.png
             desktop/target/weston.log
   audit:
     runs-on: ubuntu-latest

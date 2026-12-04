@@ -111,7 +111,7 @@ pub fn data_dir() -> Result<PathBuf, String> {
     if std::env::args().any(|arg| {
         matches!(
             arg.as_str(),
-            "--smoke-test" | "--live-smoke" | "--presentation-smoke"
+            "--smoke-test" | "--live-smoke" | "--presentation-smoke" | "--ui-automation-smoke"
         )
     }) {
         return Ok(std::env::temp_dir()

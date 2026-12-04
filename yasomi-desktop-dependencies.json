@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:66a00d8e-5c10-49c8-ace3-56a281738fb0",
+  "serialNumber": "urn:uuid:3b317fbc-c70d-424c-80f6-867ac077f299",
   "metadata": {
-    "timestamp": "2026-12-03T20:26:24.827129100Z",
+    "timestamp": "2026-12-03T20:42:24.147264100Z",
     "tools": [
       {
         "vendor": "CycloneDX",
@@ -79,6 +79,130 @@
         }
       ],
       "purl": "pkg:cargo/yasomi-installer@0.1.0?vcs_url=git%2Bhttps://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Installer%408a1e0d2edf6d9dca8561940e2f4d07ae426ba818"
+    },
+    {
+      "type": "library",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#accesskit@0.25.2",
+      "name": "accesskit",
+      "version": "0.25.2",
+      "description": "UI accessibility infrastructure across platforms",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4e883d1d28c5fd5568c79ed2d2bd48d9f2fd3945c8974ed0f53690ceddb051be"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "purl": "pkg:cargo/accesskit@0.25.2",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/AccessKit/accesskit"
+        }
+      ],
+      "authors": [
+        {
+          "name": "The AccessKit contributors"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#accesskit_consumer@0.39.2",
+      "name": "accesskit_consumer",
+      "version": "0.39.2",
+      "description": "AccessKit consumer library (internal)",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f3da8f27636015191b2264ee1df681503170a632cafd832fdc1edfdd4e3a2fd3"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "purl": "pkg:cargo/accesskit_consumer@0.39.2",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/AccessKit/accesskit"
+        }
+      ],
+      "authors": [
+        {
+          "name": "The AccessKit contributors"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#accesskit_windows@0.35.2",
+      "name": "accesskit_windows",
+      "version": "0.35.2",
+      "description": "AccessKit UI accessibility infrastructure: Windows adapter",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "498668b90da9995302a0055aaecad4756932333da2ddef6baee1c00844c430fc"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "purl": "pkg:cargo/accesskit_windows@0.35.2",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/AccessKit/accesskit"
+        }
+      ],
+      "authors": [
+        {
+          "name": "The AccessKit contributors"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#accesskit_winit@0.34.2",
+      "name": "accesskit_winit",
+      "version": "0.34.2",
+      "description": "AccessKit UI accessibility infrastructure: winit adapter",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cd4ab4437b520ff03088fbe48676a11e7d44a929535e64b31432c1073e48dbcc"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "purl": "pkg:cargo/accesskit_winit@0.34.2",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/AccessKit/accesskit"
+        }
+      ],
+      "authors": [
+        {
+          "name": "The AccessKit contributors"
+        }
+      ]
     },
     {
       "type": "library",
@@ -12452,6 +12576,36 @@
     },
     {
       "type": "library",
+      "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#uuid@1.29.3",
+      "name": "uuid",
+      "version": "1.29.3",
+      "description": "A library to generate and parse UUIDs.",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR MIT"
+        }
+      ],
+      "purl": "pkg:cargo/uuid@1.29.3",
+      "externalReferences": [
+        {
+          "type": "documentation",
+          "url": "https://docs.rs/uuid"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/uuid-rs/uuid"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#vcpkg@0.2.15",
       "name": "vcpkg",
       "version": "0.2.15",
@@ -14252,6 +14406,39 @@
       ]
     },
     {
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#accesskit@0.25.2",
+      "dependsOn": [
+        "registry+https://github.com/rust-lang/crates.io-index#uuid@1.29.3"
+      ]
+    },
+    {
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#accesskit_consumer@0.39.2",
+      "dependsOn": [
+        "registry+https://github.com/rust-lang/crates.io-index#accesskit@0.25.2",
+        "registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.17.2"
+      ]
+    },
+    {
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#accesskit_windows@0.35.2",
+      "dependsOn": [
+        "registry+https://github.com/rust-lang/crates.io-index#accesskit@0.25.2",
+        "registry+https://github.com/rust-lang/crates.io-index#accesskit_consumer@0.39.2",
+        "registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.17.2",
+        "registry+https://github.com/rust-lang/crates.io-index#static_assertions@1.1.0",
+        "registry+https://github.com/rust-lang/crates.io-index#windows@0.62.2",
+        "registry+https://github.com/rust-lang/crates.io-index#windows-core@0.62.2"
+      ]
+    },
+    {
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#accesskit_winit@0.34.2",
+      "dependsOn": [
+        "registry+https://github.com/rust-lang/crates.io-index#accesskit@0.25.2",
+        "registry+https://github.com/rust-lang/crates.io-index#accesskit_windows@0.35.2",
+        "registry+https://github.com/rust-lang/crates.io-index#raw-window-handle@0.6.2",
+        "registry+https://github.com/rust-lang/crates.io-index#winit@0.30.13"
+      ]
+    },
+    {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#adler2@2.0.1"
     },
     {
@@ -15040,6 +15227,8 @@
     {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#i-slint-backend-winit@1.19.1",
       "dependsOn": [
+        "registry+https://github.com/rust-lang/crates.io-index#accesskit@0.25.2",
+        "registry+https://github.com/rust-lang/crates.io-index#accesskit_winit@0.34.2",
         "registry+https://github.com/rust-lang/crates.io-index#arboard@3.7.0",
         "registry+https://github.com/rust-lang/crates.io-index#bytemuck@1.25.2",
         "registry+https://github.com/rust-lang/crates.io-index#cfg_aliases@0.2.2",
@@ -15130,6 +15319,7 @@
     {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#i-slint-core@1.19.1",
       "dependsOn": [
+        "registry+https://github.com/rust-lang/crates.io-index#accesskit@0.25.2",
         "registry+https://github.com/rust-lang/crates.io-index#bitflags@2.13.2",
         "registry+https://github.com/rust-lang/crates.io-index#bytemuck@1.25.2",
         "registry+https://github.com/rust-lang/crates.io-index#chrono@0.4.45",
@@ -16674,6 +16864,12 @@
     },
     {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#utf_types@1.0.0"
+    },
+    {
+      "ref": "registry+https://github.com/rust-lang/crates.io-index#uuid@1.29.3",
+      "dependsOn": [
+        "registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.229"
+      ]
     },
     {
       "ref": "registry+https://github.com/rust-lang/crates.io-index#vcpkg@0.2.15"

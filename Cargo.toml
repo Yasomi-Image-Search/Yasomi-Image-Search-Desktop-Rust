@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 build = "build.rs"
 
 [dependencies]
-slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-2"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-2", "unstable-fontique-012", "accessibility"] }
 yasomi-engine = { git = "https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine", rev = "3a09aecdad8b2847bfdbc9656372db5adafe453a" }
 yasomi-installer = { git = "https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Installer", rev = "8a1e0d2edf6d9dca8561940e2f4d07ae426ba818", default-features = false, features = ["updates"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }

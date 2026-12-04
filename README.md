@@ -18,6 +18,8 @@ The engine is pinned to a tested Git revision. A sibling checkout is optional; [
 
 Set `SLINT_BACKEND=winit-software` for CPU rendering or `SLINT_BACKEND=winit-femtovg` for GPU rendering. The interface contains no WebView, browser runtime, JavaScript frontend or remote script execution.
 
+The executable embeds Noto Sans with its [OFL license](assets/fonts/OFL.txt) to work on systems without installed fonts. Preserve the font notice when packaging. Additional script coverage can use system fonts. Native accessibility support is compiled in; custom controls expose labels, activation actions and visible keyboard focus. `tools/accessibility-smoke.ps1` exercises actual Windows UI Automation against only the app it launches.
+
 ## Current workflows
 
 - The provider directory is the default screen. Providers have category/status information and independent screens. Pin, favorite, hide and reorder sources, or choose which participate in Hybrid Search. Unsupported native providers open their official website externally.
