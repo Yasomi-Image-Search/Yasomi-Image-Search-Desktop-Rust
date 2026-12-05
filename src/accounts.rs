@@ -26,7 +26,11 @@ pub struct Manager {
     startup: Arc<crate::startup::Gate>,
 }
 impl Manager {
-    pub fn bind(ui: &AppWindow, runtime: tokio::runtime::Handle, startup: Arc<crate::startup::Gate>) -> Arc<Self> {
+    pub fn bind(
+        ui: &AppWindow,
+        runtime: tokio::runtime::Handle,
+        startup: Arc<crate::startup::Gate>,
+    ) -> Arc<Self> {
         let manager = Arc::new(Self {
             ui: ui.as_weak(),
             runtime,
@@ -140,7 +144,10 @@ impl Manager {
         self.generation.load(Ordering::SeqCst) == generation
     }
     fn connect(self: &Arc<Self>, service: String) {
-        if !self.startup.is_ready() { self.message("Saved preferences are not ready; account operations remain locked."); return; }
+        if !self.startup.is_ready() {
+            self.message("Saved preferences are not ready; account operations remain locked.");
+            return;
+        }
         let (generation, cancel) = self.begin();
         let manager = self.clone();
         self.message("Starting authorized Pinterest sign-in in your system browser…");
@@ -221,7 +228,9 @@ impl Manager {
         result
     }
     fn switch(self: &Arc<Self>, index: usize) {
-        if !self.startup.is_ready() { return; }
+        if !self.startup.is_ready() {
+            return;
+        }
         let Some(profile) = self.profiles.lock().unwrap().get(index).cloned() else {
             self.message("Connect a Pinterest account first.");
             return;
@@ -250,7 +259,9 @@ impl Manager {
         });
     }
     fn disconnect(self: &Arc<Self>, index: usize) {
-        if !self.startup.is_ready() { return; }
+        if !self.startup.is_ready() {
+            return;
+        }
         let Some(profile) = self.profiles.lock().unwrap().get(index).cloned() else {
             return;
         };
@@ -291,7 +302,9 @@ impl Manager {
         );
     }
     fn request(self: &Arc<Self>, mut operation: String, mut board: String) {
-        if !self.startup.is_ready() { return; }
+        if !self.startup.is_ready() {
+            return;
+        }
         let account = self.active.lock().unwrap().clone();
         if account.is_empty() {
             self.message("Select a connected account first.");

@@ -273,9 +273,17 @@ pub fn download_permitted(media: &Media) -> bool {
             .as_deref()
             .is_some_and(yasomi_engine::providers::reusable_license)
 }
-fn destination_base(configured: &str, downloads: Option<&Path>, home: Option<&Path>) -> Result<PathBuf, String> {
-    if !configured.trim().is_empty() { return Ok(PathBuf::from(configured)); }
-    downloads.map(Path::to_path_buf).or_else(|| home.map(|path| path.join("Downloads")))
+fn destination_base(
+    configured: &str,
+    downloads: Option<&Path>,
+    home: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if !configured.trim().is_empty() {
+        return Ok(PathBuf::from(configured));
+    }
+    downloads
+        .map(Path::to_path_buf)
+        .or_else(|| home.map(|path| path.join("Downloads")))
         .map(|path| path.join("Yasomi"))
         .ok_or_else(|| "No download location is available. Choose a directory in Settings.".into())
 }
@@ -285,9 +293,18 @@ mod tests {
     use super::*;
     #[test]
     fn custom_download_locations_do_not_require_xdg_and_fallback_stays_in_user_home() {
-        assert_eq!(destination_base("custom", None, None).unwrap(), PathBuf::from("custom"));
-        assert_eq!(destination_base("", None, Some(Path::new("home"))).unwrap(), Path::new("home").join("Downloads").join("Yasomi"));
-        assert_eq!(destination_base("", Some(Path::new("reported")), Some(Path::new("home"))).unwrap(), Path::new("reported").join("Yasomi"));
+        assert_eq!(
+            destination_base("custom", None, None).unwrap(),
+            PathBuf::from("custom")
+        );
+        assert_eq!(
+            destination_base("", None, Some(Path::new("home"))).unwrap(),
+            Path::new("home").join("Downloads").join("Yasomi")
+        );
+        assert_eq!(
+            destination_base("", Some(Path::new("reported")), Some(Path::new("home"))).unwrap(),
+            Path::new("reported").join("Yasomi")
+        );
         assert!(destination_base("", None, None).is_err());
     }
     #[test]

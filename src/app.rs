@@ -76,12 +76,18 @@ impl Thumbnail {
 
 impl Context {
     fn require_preferences(&self) -> bool {
-        if self.startup.is_ready() { return true; }
-        self.status("Saved preferences are not ready. Search, settings and accounts remain locked.");
+        if self.startup.is_ready() {
+            return true;
+        }
+        self.status(
+            "Saved preferences are not ready. Search, settings and accounts remain locked.",
+        );
         false
     }
     fn hydrate_preferences(&self) {
-        if !self.startup.begin_load() { return; }
+        if !self.startup.begin_load() {
+            return;
+        }
         let context = self.clone();
         let _ = self.ui.upgrade_in_event_loop(|ui| {
             ui.set_preferences_ready(false);
@@ -134,7 +140,9 @@ impl Context {
         });
     }
     fn persist_preferences(&self) {
-        if !self.require_preferences() { return; }
+        if !self.require_preferences() {
+            return;
+        }
         let context = self.clone();
         self.runtime.spawn_blocking(move || {
             let _write = context.preference_writes.lock().unwrap();
@@ -451,7 +459,9 @@ impl Context {
     }
 
     fn search(&self, query: String, append: bool, private: bool, safe_only: bool) {
-        if !self.require_preferences() { return; }
+        if !self.require_preferences() {
+            return;
+        }
         *self.current_query.lock().unwrap() = query.clone();
         if append && self.media.lock().unwrap().len() >= MAX_RESULTS {
             self.status("Search result limit reached. Refine the query to continue discovery.");
@@ -820,7 +830,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         startup: Arc::default(),
         preference_writes: Arc::default(),
     };
-    let account_manager = crate::accounts::Manager::bind(&ui, context.runtime.handle().clone(), context.startup.clone());
+    let account_manager = crate::accounts::Manager::bind(
+        &ui,
+        context.runtime.handle().clone(),
+        context.startup.clone(),
+    );
     crate::updates::bind(&ui, context.runtime.handle().clone());
     let metrics = context.metrics.clone();
     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -840,7 +854,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = context.clone();
     ui.on_open_data_directory(move || {
         ctx.runtime.spawn_blocking(|| {
-            if let Ok(directory) = storage::data_dir() { let _ = open::that(directory); }
+            if let Ok(directory) = storage::data_dir() {
+                let _ = open::that(directory);
+            }
         });
     });
     let ctx = context.clone();
@@ -1098,7 +1114,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_download(move || download(&ctx));
     let ctx = context.clone();
     ui.on_save_settings(move || {
-        if !ctx.require_preferences() { return; }
+        if !ctx.require_preferences() {
+            return;
+        }
         if let Some(ui) = ctx.ui.upgrade() {
             let mut preferences = ctx.preferences.lock().unwrap();
             let cache_changed = preferences.media_cache_mb != ui.get_media_cache_mb()
@@ -1474,53 +1492,59 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|arg| arg == "--smoke-test") {
         let weak = ui.as_weak();
         let started = std::cell::Cell::new(false);
-        navigation_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
-            if let Some(ui) = weak.upgrade() {
-                if !ui.get_preferences_ready() || started.replace(true) { return; }
-                assert!(
-                    ui.get_provider_rows().row_count() > 0,
-                    "provider directory empty; category={}",
-                    ui.get_category()
-                );
-                ui.set_column_preference(0);
-                ui.invoke_navigate(1);
-                assert_eq!(ui.get_page(), 1);
-                ui.invoke_select_provider("nasa".into());
-                assert_eq!(ui.get_page(), 7);
-                assert_eq!(ui.get_heading(), "NASA Image and Video Library");
-                ui.invoke_navigate(6);
-                assert_eq!(ui.get_page(), 6);
-                if !ui.get_update_configured() {
-                    ui.invoke_check_updates();
-                    assert!(ui.get_update_status().contains("unconfigured"));
-                    assert!(!ui.get_update_busy());
-                }
-                ui.set_performance_mode(true);
-                if std::env::args().any(|a| a == "--light-smoke") {
-                    ui.set_light_theme(true);
-                    ui.set_custom_accent("#FFFFFF".into());
-                    ui.invoke_apply_appearance();
-                    assert_eq!(
-                        ui.get_primary_text_color(),
-                        slint::Color::from_rgb_u8(0, 0, 0)
-                    );
-                }
-                ui.window().set_size(slint::LogicalSize::new(900., 620.));
-                let weak = ui.as_weak();
-                slint::Timer::single_shot(Duration::from_millis(200), move || {
-                    if let Some(ui) = weak.upgrade() {
-                        assert_eq!(ui.get_columns(), 2);
-                        ui.invoke_navigate(0);
-                        assert_eq!(ui.get_page(), 0);
-                        if let Some(path) = snapshot_argument() {
-                            save_snapshot(&ui, &path).expect("native smoke snapshot");
-                        }
-                        let _ = ui.hide();
-                        let _ = slint::quit_event_loop();
+        navigation_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    if !ui.get_preferences_ready() || started.replace(true) {
+                        return;
                     }
-                });
-            }
-        });
+                    assert!(
+                        ui.get_provider_rows().row_count() > 0,
+                        "provider directory empty; category={}",
+                        ui.get_category()
+                    );
+                    ui.set_column_preference(0);
+                    ui.invoke_navigate(1);
+                    assert_eq!(ui.get_page(), 1);
+                    ui.invoke_select_provider("nasa".into());
+                    assert_eq!(ui.get_page(), 7);
+                    assert_eq!(ui.get_heading(), "NASA Image and Video Library");
+                    ui.invoke_navigate(6);
+                    assert_eq!(ui.get_page(), 6);
+                    if !ui.get_update_configured() {
+                        ui.invoke_check_updates();
+                        assert!(ui.get_update_status().contains("unconfigured"));
+                        assert!(!ui.get_update_busy());
+                    }
+                    ui.set_performance_mode(true);
+                    if std::env::args().any(|a| a == "--light-smoke") {
+                        ui.set_light_theme(true);
+                        ui.set_custom_accent("#FFFFFF".into());
+                        ui.invoke_apply_appearance();
+                        assert_eq!(
+                            ui.get_primary_text_color(),
+                            slint::Color::from_rgb_u8(0, 0, 0)
+                        );
+                    }
+                    ui.window().set_size(slint::LogicalSize::new(900., 620.));
+                    let weak = ui.as_weak();
+                    slint::Timer::single_shot(Duration::from_millis(200), move || {
+                        if let Some(ui) = weak.upgrade() {
+                            assert_eq!(ui.get_columns(), 2);
+                            ui.invoke_navigate(0);
+                            assert_eq!(ui.get_page(), 0);
+                            if let Some(path) = snapshot_argument() {
+                                save_snapshot(&ui, &path).expect("native smoke snapshot");
+                            }
+                            let _ = ui.hide();
+                            let _ = slint::quit_event_loop();
+                        }
+                    });
+                }
+            },
+        );
     }
     let live_timer = slint::Timer::default();
     let presentation_timer = slint::Timer::default();
@@ -1528,35 +1552,50 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let ctx = context.clone();
         let started = std::time::Instant::now();
         let phase = std::cell::Cell::new(0u8);
-        presentation_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
-            let Some(ui) = ctx.ui.upgrade() else { return; };
-            assert!(started.elapsed() < Duration::from_secs(20), "Delayed preference hydration did not finish");
-            if phase.get() == 0 {
-                assert!(!ctx.startup.is_ready());
-                ui.set_query("must-not-be-recorded-before-policy".into());
-                ui.invoke_search();
-                ui.invoke_save_settings();
-                ui.invoke_connect_account();
-                assert!(ctx.current_query.lock().unwrap().is_empty());
-                assert!(!ui.get_busy());
-                ctx.startup.test_release.notify_one();
-                phase.set(1);
-            } else if phase.get() == 1 && ctx.startup.is_ready() {
-                phase.set(2);
-                assert!(ui.get_preferences_ready());
-                assert!(ui.get_private_mode());
-                assert!(!ctx.preferences.lock().unwrap().disabled.is_empty());
-                let weak = ui.as_weak();
-                ctx.runtime.spawn_blocking(move || {
-                    assert!(storage::history(None).expect("isolated history read").is_empty());
-                    let _ = weak.upgrade_in_event_loop(|ui| {
-                        if let Some(path) = snapshot_argument() { save_snapshot(&ui, &path).expect("startup policy snapshot"); }
-                        let _ = ui.hide();
-                        let _ = slint::quit_event_loop();
+        presentation_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "Delayed preference hydration did not finish"
+                );
+                if phase.get() == 0 {
+                    assert!(!ctx.startup.is_ready());
+                    ui.set_query("must-not-be-recorded-before-policy".into());
+                    ui.invoke_search();
+                    ui.invoke_save_settings();
+                    ui.invoke_connect_account();
+                    assert!(ctx.current_query.lock().unwrap().is_empty());
+                    assert!(!ui.get_busy());
+                    ctx.startup.test_release.notify_one();
+                    phase.set(1);
+                } else if phase.get() == 1 && ctx.startup.is_ready() {
+                    phase.set(2);
+                    assert!(ui.get_preferences_ready());
+                    assert!(ui.get_private_mode());
+                    assert!(!ctx.preferences.lock().unwrap().disabled.is_empty());
+                    let weak = ui.as_weak();
+                    ctx.runtime.spawn_blocking(move || {
+                        assert!(
+                            storage::history(None)
+                                .expect("isolated history read")
+                                .is_empty()
+                        );
+                        let _ = weak.upgrade_in_event_loop(|ui| {
+                            if let Some(path) = snapshot_argument() {
+                                save_snapshot(&ui, &path).expect("startup policy snapshot");
+                            }
+                            let _ = ui.hide();
+                            let _ = slint::quit_event_loop();
+                        });
                     });
-                });
-            }
-        });
+                }
+            },
+        );
     }
     if std::env::args().any(|arg| arg == "--ui-automation-smoke") {
         let ctx = context.clone();
@@ -1620,7 +1659,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     phase.get(),
                     ui.get_status()
                 );
-                if !ctx.startup.is_ready() { return; }
+                if !ctx.startup.is_ready() {
+                    return;
+                }
                 if phase.get() == 0 {
                     ui.invoke_navigate(1);
                     ui.set_heading("Offline fixture verification".into());
@@ -1760,7 +1801,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     ui.get_status()
                 );
                 if !searching.get() {
-                    if !ctx.startup.is_ready() { return; }
+                    if !ctx.startup.is_ready() {
+                        return;
+                    }
                     ui.invoke_select_provider("openverse".into());
                     ui.set_query("moon".into());
                     ui.invoke_search();
@@ -1802,7 +1845,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     && ui.get_page() == 8
                     && !ctx.media.lock().unwrap().is_empty()
                 {
-                    assert_eq!(std::path::PathBuf::from(&ctx.preferences.lock().unwrap().download_directory), storage::data_dir().unwrap().join("downloads"));
+                    assert_eq!(
+                        std::path::PathBuf::from(
+                            &ctx.preferences.lock().unwrap().download_directory
+                        ),
+                        storage::data_dir().unwrap().join("downloads")
+                    );
                     ui.invoke_download();
                     ui.invoke_navigate(4);
                     phase.set(7);

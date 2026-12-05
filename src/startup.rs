@@ -8,12 +8,20 @@ pub struct Gate {
 impl Gate {
     pub fn begin_load(&self) -> bool {
         [0, 3].into_iter().any(|from| {
-            self.state.compare_exchange(from, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+            self.state
+                .compare_exchange(from, 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
         })
     }
-    pub fn is_ready(&self) -> bool { self.state.load(Ordering::SeqCst) == 2 }
-    pub fn ready(&self) { self.state.store(2, Ordering::SeqCst); }
-    pub fn fail(&self) { self.state.store(3, Ordering::SeqCst); }
+    pub fn is_ready(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == 2
+    }
+    pub fn ready(&self) {
+        self.state.store(2, Ordering::SeqCst);
+    }
+    pub fn fail(&self) {
+        self.state.store(3, Ordering::SeqCst);
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -24,9 +32,13 @@ mod tests {
         let mut history_writes = 0;
         assert!(gate.begin_load());
         assert!(!gate.begin_load());
-        if gate.is_ready() { history_writes += 1; }
+        if gate.is_ready() {
+            history_writes += 1;
+        }
         gate.fail();
-        if gate.is_ready() { history_writes += 1; }
+        if gate.is_ready() {
+            history_writes += 1;
+        }
         assert_eq!(history_writes, 0);
         assert!(gate.begin_load());
         gate.ready();
