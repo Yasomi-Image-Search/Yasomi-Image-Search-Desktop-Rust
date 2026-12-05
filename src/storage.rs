@@ -114,7 +114,7 @@ pub fn data_dir() -> Result<PathBuf, String> {
     if std::env::args().any(|arg| {
         matches!(
             arg.as_str(),
-            "--smoke-test" | "--live-smoke" | "--presentation-smoke" | "--ui-automation-smoke"
+            "--smoke-test" | "--live-smoke" | "--presentation-smoke" | "--ui-automation-smoke" | "--startup-smoke"
         )
     }) {
         return Ok(std::env::temp_dir()
@@ -130,6 +130,7 @@ fn connection() -> Result<Connection, String> {
     let dir = data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let db = Connection::open(dir.join("desktop.db")).map_err(|e| e.to_string())?;
+    db.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
     migrate(&db).map_err(|e| e.to_string())?;
     Ok(db)
 }

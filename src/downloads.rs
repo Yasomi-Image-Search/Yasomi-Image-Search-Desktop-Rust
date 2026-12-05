@@ -5,7 +5,7 @@ use crate::{
 };
 use slint::{ModelRc, VecModel};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
 use tokio::io::AsyncWriteExt;
@@ -213,14 +213,12 @@ async fn stream_download(
     if total.is_some_and(|n| n > 100 * 1024 * 1024) {
         return Err("Image exceeds 100 MiB limit".into());
     }
-    let base = if p.download_directory.trim().is_empty() {
-        directories::UserDirs::new()
-            .and_then(|d| d.download_dir().map(|p| p.to_owned()))
-            .ok_or("No system Downloads directory")?
-            .join("Yasomi")
-    } else {
-        PathBuf::from(&p.download_directory)
-    };
+    let user_dirs = directories::UserDirs::new();
+    let base = destination_base(
+        &p.download_directory,
+        user_dirs.as_ref().and_then(|dirs| dirs.download_dir()),
+        user_dirs.as_ref().map(|dirs| dirs.home_dir()),
+    )?;
     let directory = base.join(safe_part(&media.provider));
     tokio::fs::create_dir_all(&directory)
         .await
@@ -275,10 +273,23 @@ pub fn download_permitted(media: &Media) -> bool {
             .as_deref()
             .is_some_and(yasomi_engine::providers::reusable_license)
 }
+fn destination_base(configured: &str, downloads: Option<&Path>, home: Option<&Path>) -> Result<PathBuf, String> {
+    if !configured.trim().is_empty() { return Ok(PathBuf::from(configured)); }
+    downloads.map(Path::to_path_buf).or_else(|| home.map(|path| path.join("Downloads")))
+        .map(|path| path.join("Yasomi"))
+        .ok_or_else(|| "No download location is available. Choose a directory in Settings.".into())
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_download_locations_do_not_require_xdg_and_fallback_stays_in_user_home() {
+        assert_eq!(destination_base("custom", None, None).unwrap(), PathBuf::from("custom"));
+        assert_eq!(destination_base("", None, Some(Path::new("home"))).unwrap(), Path::new("home").join("Downloads").join("Yasomi"));
+        assert_eq!(destination_base("", Some(Path::new("reported")), Some(Path::new("home"))).unwrap(), Path::new("reported").join("Yasomi"));
+        assert!(destination_base("", None, None).is_err());
+    }
     #[test]
     fn imported_metadata_cannot_override_provider_or_license_policy() {
         let mut media = Media {

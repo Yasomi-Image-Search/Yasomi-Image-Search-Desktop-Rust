@@ -4,7 +4,9 @@ export component Action inherits Rectangle {
     in property <string> accessibility-label: label;
     in property <bool> primary: false;
     in property <bool> enabled: true;
-    opacity: enabled ? 1 : 0.5;
+    in property <bool> require-ready: true;
+    property <bool> usable: enabled && (!require-ready || Theme.ready);
+    opacity: usable ? 1 : 0.5;
     callback activated;
     min-width: 90px; height: 40px;
     border-radius: 12px; border-width: focus.has-focus ? 3px : 1px;
@@ -12,18 +14,18 @@ export component Action inherits Rectangle {
     background: primary ? Theme.primary : (touch.has-hover ? Theme.hover : Theme.surface);
     animate background { duration: Theme.performance ? 0ms : 130ms; }
     Text { text: root.label; color: root.primary ? Theme.primary-text : Theme.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.activated(); } }
+    touch := TouchArea { enabled: root.usable; clicked => { root.activated(); } }
     forward-focus: focus;
     focus := FocusScope {
         key-pressed(event) => {
-            if root.enabled && (event.text == "\n" || event.text == " ") { root.activated(); return accept; }
+            if root.usable && (event.text == "\n" || event.text == " ") { root.activated(); return accept; }
             return reject;
         }
     }
     accessible-role: button;
     accessible-label: accessibility-label;
-    accessible-enabled: enabled;
-    accessible-action-default => { if root.enabled {root.activated();} }
+    accessible-enabled: usable;
+    accessible-action-default => { if root.usable {root.activated();} }
 }
 export component GlassPanel inherits Rectangle {
     border-radius: 18px; border-width: 1px; border-color: Theme.border;

@@ -42,6 +42,8 @@ struct Context {
         Arc<Mutex<std::collections::HashMap<String, Arc<yasomi_engine::results::ResultGroup>>>>,
     display_order: Arc<Mutex<Vec<usize>>>,
     presentation_slots: Arc<tokio::sync::Semaphore>,
+    startup: Arc<crate::startup::Gate>,
+    preference_writes: Arc<Mutex<()>>,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -73,10 +75,70 @@ impl Thumbnail {
 }
 
 impl Context {
+    fn require_preferences(&self) -> bool {
+        if self.startup.is_ready() { return true; }
+        self.status("Saved preferences are not ready. Search, settings and accounts remain locked.");
+        false
+    }
+    fn hydrate_preferences(&self) {
+        if !self.startup.begin_load() { return; }
+        let context = self.clone();
+        let _ = self.ui.upgrade_in_event_loop(|ui| {
+            ui.set_preferences_ready(false);
+            ui.set_preferences_failed(false);
+            ui.set_status("Loading saved privacy and provider preferences…".into());
+        });
+        self.runtime.spawn(async move {
+            let result = async {
+                if std::env::args().any(|a| a == "--startup-smoke") {
+                    tokio::task::spawn_blocking(|| {
+                        let preferences = storage::Preferences {
+                            private: true,
+                            disabled: yasomi_engine::providers::registry().iter().map(|p| p.id.to_owned()).collect(),
+                            ..Default::default()
+                        };
+                        storage::save_preferences(&preferences)
+                    }).await.map_err(|_| "Preference fixture worker stopped".to_owned())??;
+                    context.startup.test_release.notified().await;
+                }
+                let (mut preferences, favorites) = tokio::task::spawn_blocking(|| {
+                    Ok::<_, String>((storage::preferences()?, storage::favorites("")?))
+                }).await.map_err(|_| "Preference worker stopped".to_owned())??;
+                if std::env::args().any(|a| a == "--live-smoke") {
+                    preferences.download_directory = storage::data_dir()?.join("downloads").to_string_lossy().to_string();
+                }
+                yasomi_engine::api::configure_media_cache(preferences.media_cache_mb as usize * 1024 * 1024, preferences.media_cache_ttl as u64)?;
+                Ok::<_, String>((preferences, favorites))
+            }.await;
+            match result {
+                Ok((preferences, favorites)) => {
+                    *context.preferences.lock().unwrap() = preferences.clone();
+                    *context.favorites.lock().unwrap() = favorites.into_iter().map(|m| m.key()).collect();
+                    let _ = context.ui.clone().upgrade_in_event_loop(move |ui| {
+                        apply_preferences(&ui, &preferences);
+                        context.startup.ready();
+                        ui.set_preferences_ready(true);
+                        ui.set_status("Choose a source. Follow your curiosity.".into());
+                        context.provider_cards_now(&ui);
+                    });
+                }
+                Err(_) => {
+                    context.startup.fail();
+                    let _ = context.ui.upgrade_in_event_loop(|ui| {
+                        ui.set_preferences_ready(false);
+                        ui.set_preferences_failed(true);
+                        ui.set_status("Saved preferences could not be loaded. Existing data was preserved; search and accounts remain locked.".into());
+                    });
+                }
+            }
+        });
+    }
     fn persist_preferences(&self) {
+        if !self.require_preferences() { return; }
         let context = self.clone();
         self.runtime.spawn_blocking(move || {
-            let preferences = context.preferences.lock().unwrap();
+            let _write = context.preference_writes.lock().unwrap();
+            let preferences = context.preferences.lock().unwrap().clone();
             if let Err(error) = storage::save_preferences(&preferences) {
                 context.status(error);
             }
@@ -389,6 +451,7 @@ impl Context {
     }
 
     fn search(&self, query: String, append: bool, private: bool, safe_only: bool) {
+        if !self.require_preferences() { return; }
         *self.current_query.lock().unwrap() = query.clone();
         if append && self.media.lock().unwrap().len() >= MAX_RESULTS {
             self.status("Search result limit reached. Refine the query to continue discovery.");
@@ -754,8 +817,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         result_groups: Arc::default(),
         display_order: Arc::default(),
         presentation_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        startup: Arc::default(),
+        preference_writes: Arc::default(),
     };
-    let account_manager = crate::accounts::Manager::bind(&ui, context.runtime.handle().clone());
+    let account_manager = crate::accounts::Manager::bind(&ui, context.runtime.handle().clone(), context.startup.clone());
     crate::updates::bind(&ui, context.runtime.handle().clone());
     let metrics = context.metrics.clone();
     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -769,25 +834,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ctx.render(ctx.generation.load(Ordering::SeqCst));
         }
     });
+    context.hydrate_preferences();
     let ctx = context.clone();
-    context.runtime.spawn(async move {
-        if let Ok(Ok(items)) = tokio::task::spawn_blocking(|| storage::favorites("")).await {
-            *ctx.favorites.lock().unwrap() = items.into_iter().map(|media| media.key()).collect();
-        }
-        if let Ok(Ok(preferences)) = tokio::task::spawn_blocking(storage::preferences).await {
-            if let Err(e) = yasomi_engine::api::configure_media_cache(
-                preferences.media_cache_mb as usize * 1024 * 1024,
-                preferences.media_cache_ttl as u64,
-            ) {
-                ctx.status(e);
-                return;
-            }
-            *ctx.preferences.lock().unwrap() = preferences.clone();
-            let _ = ctx.ui.upgrade_in_event_loop(move |ui| {
-                apply_preferences(&ui, &preferences);
-            });
-            ctx.provider_cards();
-        }
+    ui.on_retry_preferences(move || ctx.hydrate_preferences());
+    let ctx = context.clone();
+    ui.on_open_data_directory(move || {
+        ctx.runtime.spawn_blocking(|| {
+            if let Ok(directory) = storage::data_dir() { let _ = open::that(directory); }
+        });
     });
     let ctx = context.clone();
     ui.on_navigate(move |page| {
@@ -1044,6 +1098,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_download(move || download(&ctx));
     let ctx = context.clone();
     ui.on_save_settings(move || {
+        if !ctx.require_preferences() { return; }
         if let Some(ui) = ctx.ui.upgrade() {
             let mut preferences = ctx.preferences.lock().unwrap();
             let cache_changed = preferences.media_cache_mb != ui.get_media_cache_mb()
@@ -1415,10 +1470,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Err(error) => ctx.status(error),
             });
     });
+    let navigation_timer = slint::Timer::default();
     if std::env::args().any(|arg| arg == "--smoke-test") {
         let weak = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(800), move || {
+        let started = std::cell::Cell::new(false);
+        navigation_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
             if let Some(ui) = weak.upgrade() {
+                if !ui.get_preferences_ready() || started.replace(true) { return; }
                 assert!(
                     ui.get_provider_rows().row_count() > 0,
                     "provider directory empty; category={}",
@@ -1466,6 +1524,40 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let live_timer = slint::Timer::default();
     let presentation_timer = slint::Timer::default();
+    if std::env::args().any(|arg| arg == "--startup-smoke") {
+        let ctx = context.clone();
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        presentation_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
+            let Some(ui) = ctx.ui.upgrade() else { return; };
+            assert!(started.elapsed() < Duration::from_secs(20), "Delayed preference hydration did not finish");
+            if phase.get() == 0 {
+                assert!(!ctx.startup.is_ready());
+                ui.set_query("must-not-be-recorded-before-policy".into());
+                ui.invoke_search();
+                ui.invoke_save_settings();
+                ui.invoke_connect_account();
+                assert!(ctx.current_query.lock().unwrap().is_empty());
+                assert!(!ui.get_busy());
+                ctx.startup.test_release.notify_one();
+                phase.set(1);
+            } else if phase.get() == 1 && ctx.startup.is_ready() {
+                phase.set(2);
+                assert!(ui.get_preferences_ready());
+                assert!(ui.get_private_mode());
+                assert!(!ctx.preferences.lock().unwrap().disabled.is_empty());
+                let weak = ui.as_weak();
+                ctx.runtime.spawn_blocking(move || {
+                    assert!(storage::history(None).expect("isolated history read").is_empty());
+                    let _ = weak.upgrade_in_event_loop(|ui| {
+                        if let Some(path) = snapshot_argument() { save_snapshot(&ui, &path).expect("startup policy snapshot"); }
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    });
+                });
+            }
+        });
+    }
     if std::env::args().any(|arg| arg == "--ui-automation-smoke") {
         let ctx = context.clone();
         let started = std::time::Instant::now();
@@ -1528,6 +1620,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     phase.get(),
                     ui.get_status()
                 );
+                if !ctx.startup.is_ready() { return; }
                 if phase.get() == 0 {
                     ui.invoke_navigate(1);
                     ui.set_heading("Offline fixture verification".into());
@@ -1650,21 +1743,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     if std::env::args().any(|arg| arg == "--live-smoke") {
-        context.preferences.lock().unwrap().download_directory = storage::data_dir()?
-            .join("downloads")
-            .to_string_lossy()
-            .to_string();
         let ctx = context.clone();
-        let weak = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(100), move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.invoke_select_provider("openverse".into());
-                ui.set_query("moon".into());
-                ui.invoke_search();
-            }
-        });
         let started = std::time::Instant::now();
         let phase = std::cell::Cell::new(0u8);
+        let searching = std::cell::Cell::new(false);
         live_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(150),
@@ -1677,6 +1759,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "native live smoke timed out: {}",
                     ui.get_status()
                 );
+                if !searching.get() {
+                    if !ctx.startup.is_ready() { return; }
+                    ui.invoke_select_provider("openverse".into());
+                    ui.set_query("moon".into());
+                    ui.invoke_search();
+                    searching.set(true);
+                    return;
+                }
                 if phase.get() == 0
                     && !ui.get_busy()
                     && ui
@@ -1712,6 +1802,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     && ui.get_page() == 8
                     && !ctx.media.lock().unwrap().is_empty()
                 {
+                    assert_eq!(std::path::PathBuf::from(&ctx.preferences.lock().unwrap().download_directory), storage::data_dir().unwrap().join("downloads"));
                     ui.invoke_download();
                     ui.invoke_navigate(4);
                     phase.set(7);
@@ -1800,6 +1891,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     ui.run()?;
+    drop(navigation_timer);
     drop(presentation_timer);
     drop(live_timer);
     drop(animation_timer);

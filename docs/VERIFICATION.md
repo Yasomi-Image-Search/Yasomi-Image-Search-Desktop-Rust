@@ -2,6 +2,12 @@
 
 ## Remote verification and local filters
 
+Hosted run `47515542362` for `016977f` passed all Windows checks, including the 26 tests, real UI Automation, native filter callbacks, embedded fonts/light mode, live Openverse workflow and benchmark. Ubuntu 22.04 passed tests/build, native filters, X11, headless Wayland and FemtoVG with Mesa; its opt-in live test exposed an overwritten temporary download directory and missing XDG Downloads fallback. The follow-up fixes are verified separately on a feature branch; the failed Linux live check is not reported as success.
+
+The one hosted Windows benchmark completed in 1,968 ms, with sampled peak working set 76,742,656 bytes and CPU 500 ms. Internal event-loop readiness was 14 ms, first response 78 ms and first decoded thumbnail 140 ms. This is one hosted-runner observation, not a local-PC or hardware-GPU benchmark and not a performance trend. Its JSON and provenance belong to the Windows artifact from that run.
+
+The startup follow-up blocks effectful controls, search/history, saved-setting writes and account operations until saved policy is applied. Loading failures preserve data and leave operations locked with retry/data-folder recovery. A controlled delayed-hydration native fixture attempts search/settings/account actions while defaults are visible, then releases the load and verifies saved private mode and empty history. Live smoke overrides are applied after hydration, with an explicit temporary-download-path assertion. Linux without XDG Downloads falls back only to the user's home `Downloads/Yasomi`; an unavailable home/download location requires an explicit Settings path.
+
 Following the owner's request, subsequent builds, tests, native launches and benchmarks run in GitHub Actions. No task-owned native/compiler process was active at the switch. Earlier measurements and executable checksums below remain historical checkpoints; they do not describe the current unverified remote build.
 
 The next revision pins Engine `df3063c609d79ef7c9ad38ea12c0d9159cbb330e` and wires its local metadata filters and newest-reported-day ordering into Slint. Twenty-six local tests passed before the switch, including numeric input validation and source-preserving filter/ordering/tab constraints. The final control-label edits and expanded native filter workflow require the remote run. That synthetic workflow rejects invalid size/calendar inputs, applies creator/license criteria, verifies an empty provider tab, preserves a provider page cursor and clears filters; it does not claim a live API result.

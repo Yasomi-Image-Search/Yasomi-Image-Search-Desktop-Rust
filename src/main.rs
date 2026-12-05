@@ -13,6 +13,7 @@ mod fonts;
 mod layout;
 mod models;
 mod presentation;
+mod startup;
 mod storage;
 mod updates;
 slint::include_modules!();

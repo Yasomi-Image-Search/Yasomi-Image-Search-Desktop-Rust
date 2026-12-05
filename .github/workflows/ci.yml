@@ -18,9 +18,26 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  format:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: rustup toolchain install stable --profile minimal --component rustfmt
+      - run: cargo fmt --all --check
+      - name: Export hosted formatter patch
+        if: failure()
+        run: |
+          cargo fmt --all
+          git diff --binary -- src > rustfmt.patch
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: failure()
+        with:
+          name: native-desktop-rustfmt
+          path: rustfmt.patch
   secrets:
     uses: Yasomi-Image-Search/.github/.github/workflows/secret-scan.yml@e0891e02d50bc1dbdd488406a68cd2749e928a5b
   native:
+    needs: format
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -31,6 +48,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           path: desktop
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: ${{ runner.os }}-slint119-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-slint119-
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libgl1-mesa-dev libgl1-mesa-dri libdbus-1-dev xvfb weston
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
@@ -55,6 +80,11 @@ jobs:
           sha256sum target/release/yasomi-desktop > target/release/SHA256SUMS
           printf '%s\n' '${{ github.sha }}' > target/release/source-commit.txt
           ldd target/release/yasomi-desktop > target/release/runtime-dependencies.txt
+      - name: Generate current dependency SBOM
+        working-directory: desktop
+        run: |
+          cargo install cargo-cyclonedx --version 0.5.10 --locked
+          cargo cyclonedx --all --format json --spec-version 1.6 --override-filename yasomi-desktop-dependencies
       - if: runner.os == 'Linux'
         run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --snapshot docs/screenshots/ci-software.png
         working-directory: desktop
@@ -68,6 +98,10 @@ jobs:
       - name: Native embedded fonts (Linux X11)
         if: runner.os == 'Linux'
         run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --no-system-fonts --light-smoke --snapshot docs/screenshots/ci-embedded-font.png
+        working-directory: desktop
+      - name: Delayed startup policy (Linux X11)
+        if: runner.os == 'Linux'
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --startup-smoke --no-system-fonts --snapshot docs/screenshots/ci-startup-policy.png
         working-directory: desktop
       - name: FemtoVG OpenGL compatibility (Linux Mesa llvmpipe)
         if: runner.os == 'Linux'
@@ -100,6 +134,10 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: desktop
         run: ./tools/run-native-smoke.ps1 -NoSystemFonts -Light -Snapshot docs/screenshots/ci-embedded-font.png
+      - name: Delayed startup policy (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode startup-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-startup-policy.png
       - name: Native Windows assistive activation
         if: runner.os == 'Windows'
         working-directory: desktop
@@ -116,12 +154,6 @@ jobs:
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.benchmark
         working-directory: desktop
         run: ./tools/benchmark.ps1 -Output docs/benchmarks/ci-windows-software.json
-      - name: Generate dependency SBOM (Linux)
-        if: runner.os == 'Linux'
-        working-directory: desktop
-        run: |
-          cargo install cargo-cyclonedx --version 0.5.10 --locked
-          cargo cyclonedx --all --format json --spec-version 1.6 --override-filename yasomi-desktop-dependencies
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
@@ -136,6 +168,7 @@ jobs:
             desktop/docs/screenshots/ci-embedded-font.png
             desktop/docs/screenshots/ci-femtovg.png
             desktop/docs/screenshots/ci-live.png
+            desktop/docs/screenshots/ci-startup-policy.png
             desktop/docs/screenshots/accessibility-settings.png
             desktop/docs/benchmarks/ci-*.json
             desktop/target/release/provenance.json
@@ -148,6 +181,7 @@ jobs:
             desktop/assets/fonts/README.md
             desktop/target/weston.log
   audit:
+    needs: format
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

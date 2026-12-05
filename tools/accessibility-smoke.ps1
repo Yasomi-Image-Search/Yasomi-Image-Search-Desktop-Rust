@@ -18,7 +18,7 @@ function Find-OwnedControl([string]$property, [string]$value) {
             $button = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
             $condition = [System.Windows.Automation.AndCondition]::new($match, $button)
             $control = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($null -ne $control) { return $control }
+            if ($null -ne $control -and $control.Current.IsEnabled) { return $control }
         }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)

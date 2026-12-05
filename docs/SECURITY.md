@@ -1,5 +1,7 @@
 # Native client trust boundaries
 
+Saved privacy/provider policy must finish loading before search, history writes, settings changes or account operations become available. Loading failure does not authorize default-policy operation; the UI preserves data and offers retry. Preference persistence snapshots under a short state lock and serializes database writes on workers. Download location resolution prefers an explicit path, then the system Downloads directory, then the user's home Downloads directory; it never falls back to the process working directory.
+
 Result grouping retains all source metadata. Optional perceptual matching only uses already-decoded thumbnails with reviewed reusable rights; matches are labeled visually similar. No original-image hash is inferred from a thumbnail. Favorites, collections and backup validation enforce the engine registry's explicit public-metadata storage policy. The configurable encoded-byte cache is in memory only, with provider policy, TTL, budget and eviction enforced by the engine; disabling it retains the visible decoded working set.
 
 Provider JSON, URLs, media bytes and backup files are untrusted. External links require HTTPS domains without embedded credentials or local-host names. The shared engine validates and pins public DNS addresses on every media redirect. Thumbnail bodies are capped at 8 MiB; larger viewer bodies at 32 MiB. Decoding runs on workers with 64 MiB allocation and 12,000-pixel source-dimension limits. Thumbnail output and the decoded cache are bounded.
