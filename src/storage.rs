@@ -29,6 +29,7 @@ pub struct Preferences {
     pub media_cache_mb: i32,
     pub media_cache_ttl: i32,
     pub update_channel: String,
+    pub filters: yasomi_engine::filters::MetadataFilters,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -56,17 +57,19 @@ impl Default for Preferences {
             media_cache_mb: 32,
             media_cache_ttl: 300,
             update_channel: "Stable".into(),
+            filters: Default::default(),
         }
     }
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
+        self.filters.validate().map_err(|e| e.to_string())?;
         if !matches!(self.update_channel.as_str(), "Stable" | "Prerelease") {
             return Err("Choose the stable or prerelease update channel".into());
         }
         if !matches!(
             self.result_ordering.as_str(),
-            "Balanced" | "Local relevance" | "Provider order"
+            "Balanced" | "Local relevance" | "Provider order" | "Newest reported day"
         ) || !(0..=2).contains(&self.presentation)
             || !(0..=512).contains(&self.media_cache_mb)
             || !(0..=86400).contains(&self.media_cache_ttl)

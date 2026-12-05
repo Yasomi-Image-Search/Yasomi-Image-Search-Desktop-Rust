@@ -1,5 +1,13 @@
 # Native desktop verification
 
+## Remote verification and local filters
+
+Following the owner's request, subsequent builds, tests, native launches and benchmarks run in GitHub Actions. No task-owned native/compiler process was active at the switch. Earlier measurements and executable checksums below remain historical checkpoints; they do not describe the current unverified remote build.
+
+The next revision pins Engine `df3063c609d79ef7c9ad38ea12c0d9159cbb330e` and wires its local metadata filters and newest-reported-day ordering into Slint. Twenty-six local tests passed before the switch, including numeric input validation and source-preserving filter/ordering/tab constraints. The final control-label edits and expanded native filter workflow require the remote run. That synthetic workflow rejects invalid size/calendar inputs, applies creator/license criteria, verifies an empty provider tab, preserves a provider page cursor and clears filters; it does not claim a live API result.
+
+The remote workflow builds on Windows and Ubuntu 22.04, exercises software rendering and X11/headless Weston Wayland, verifies embedded fonts/light theme and uses actual Windows UI Automation actions. Linux FemtoVG compatibility uses Mesa llvmpipe, so no hardware GPU-utilization claim is made. Workflow dispatch inputs `live_smoke=true` and `benchmark=true` opt into public Openverse requests and measured Windows results. Outputs include screenshots, binary provenance/checksums, a dependency SBOM, runtime linkage and audit evidence. All new remote results remain pending until their run succeeds.
+
 ## Accessibility and embedded-font follow-up
 
 Native Slint accessibility support is enabled. Custom controls/cards now expose roles, meaningful labels, enabled state and default assistive actions, with visible keyboard focus. A process-scoped Windows UI Automation regression invoked actual `InvokePattern` actions on navigation buttons, a provider card, a synthetic media card and its viewer close control; it verified the favorite's meaningful label and the app's expected navigation before awaiting exit 0. No live provider call is represented by that synthetic fixture. The script is `tools/accessibility-smoke.ps1`; it inspects only its launched window and verifies ownership by PID.

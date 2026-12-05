@@ -61,6 +61,23 @@ export component AppWindow inherits Window {
     in property <[string]> history-items;
     in-out property <bool> can-load-more: false;
     in-out property <string> result-ordering: "Balanced";
+    in-out property <bool> show-metadata-filters: false;
+    in-out property <bool> metadata-filters-active: false;
+    in-out property <string> filter-min-width;
+    in-out property <string> filter-min-height;
+    in-out property <string> filter-orientation: "Any orientation";
+    in-out property <string> filter-min-aspect;
+    in-out property <string> filter-max-aspect;
+    in-out property <string> filter-formats;
+    in-out property <string> filter-media-type: "Any reported type";
+    in property <[string]> filter-media-types: ["Any reported type", "Image"];
+    in-out property <bool> filter-reusable: false;
+    in-out property <string> filter-author;
+    in-out property <string> filter-published-from;
+    in-out property <string> filter-published-until;
+    in-out property <string> result-summary;
+    callback apply-metadata-filters;
+    callback clear-metadata-filters;
     in-out property <int> result-presentation: 0;
     in-out property <bool> visual-matching: false;
     in-out property <string> result-provider-filter;
@@ -227,9 +244,41 @@ export component AppWindow inherits Window {
             }
             if page == 1 || page == 2 || (page == 7 && search-enabled) || page == 8 : VerticalLayout {spacing: 5px;
                 HorizontalLayout {
-                    ComboBox {model:["Balanced","Local relevance","Provider order"];current-value <=> root.result-ordering; selected(value)=>{root.presentation-changed();}}
+                    ComboBox {model:["Balanced","Local relevance","Provider order","Newest reported day"];current-value <=> root.result-ordering; selected(value)=>{root.presentation-changed();}}
                     ComboBox {model:["Unified","Grouped","Side by side"];current-index <=> root.result-presentation; selected(value)=>{root.presentation-changed();}}
                     CheckBox {text:"Compare permitted thumbnails";checked <=> root.visual-matching;toggled=>{root.presentation-changed();}}
+                }
+                HorizontalLayout {
+                    Text {text:root.result-summary;color:Theme.muted;font-size:11px;overflow:elide;}
+                    Action {label:root.show-metadata-filters?"Hide filters":(root.metadata-filters-active?"Metadata filters · active":"Metadata filters");min-width:160px;activated=>{root.show-metadata-filters=!root.show-metadata-filters;}}
+                }
+                if root.show-metadata-filters : ScrollView {height:180px;vertical-stretch:0;
+                    VerticalLayout {spacing:5px;
+                        Text {text:"Local filters apply to fetched records. Unknown values do not match. More provider pages can still be loaded.";color:Theme.muted;wrap:word-wrap;font-size:11px;}
+                        HorizontalLayout {
+                            LineEdit {accessible-label:"Minimum reported width in pixels";text <=> root.filter-min-width;placeholder-text:"Min width (px)";}
+                            LineEdit {accessible-label:"Minimum reported height in pixels";text <=> root.filter-min-height;placeholder-text:"Min height (px)";}
+                            ComboBox {accessible-label:"Reported orientation";model:["Any orientation","Portrait","Landscape","Square"];current-value <=> root.filter-orientation;}
+                            ComboBox {accessible-label:"Reported media type";model:root.filter-media-types;current-value <=> root.filter-media-type;}
+                        }
+                        HorizontalLayout {
+                            LineEdit {accessible-label:"Minimum width to height ratio";text <=> root.filter-min-aspect;placeholder-text:"Min width / height";}
+                            LineEdit {accessible-label:"Maximum width to height ratio";text <=> root.filter-max-aspect;placeholder-text:"Max width / height";}
+                            LineEdit {accessible-label:"Reported format extensions separated by commas";text <=> root.filter-formats;placeholder-text:"Reported formats: jpg,png,gif";}
+                        }
+                        HorizontalLayout {
+                            LineEdit {accessible-label:"Reported creator contains";text <=> root.filter-author;placeholder-text:"Reported creator contains…";}
+                            CheckBox {text:"Reusable license only";checked <=> root.filter-reusable;}
+                        }
+                        HorizontalLayout {
+                            LineEdit {accessible-label:"Publication date from, year month day";text <=> root.filter-published-from;placeholder-text:"Published from YYYY-MM-DD";}
+                            LineEdit {accessible-label:"Publication date until, year month day";text <=> root.filter-published-until;placeholder-text:"Published until YYYY-MM-DD";}
+                        }
+                        HorizontalLayout {
+                            Action {label:"Apply local filters";primary:true;activated=>{root.apply-metadata-filters();}}
+                            Action {label:"Clear local filters";activated=>{root.clear-metadata-filters();}}
+                        }
+                    }
                 }
                 ScrollView {height:42px;content-height:40px;content-width:max(self.visible-width,(root.result-providers.length+1)*140px);
                     HorizontalLayout {spacing:5px;

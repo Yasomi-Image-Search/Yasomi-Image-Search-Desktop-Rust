@@ -1,11 +1,27 @@
 name: Native desktop
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      live_smoke:
+        description: Run real Openverse native search/download workflows
+        type: boolean
+        default: false
+      benchmark:
+        description: Measure a real Openverse Windows workflow (makes public API requests)
+        type: boolean
+        default: false
+concurrency:
+  group: native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   secrets:
     uses: Yasomi-Image-Search/.github/.github/workflows/secret-scan.yml@e0891e02d50bc1dbdd488406a68cd2749e928a5b
   native:
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -16,7 +32,7 @@ jobs:
         with:
           path: desktop
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libgl1-mesa-dev libdbus-1-dev xvfb weston
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libgl1-mesa-dev libgl1-mesa-dri libdbus-1-dev xvfb weston
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: cargo fmt --all --check
         working-directory: desktop
@@ -26,14 +42,24 @@ jobs:
         working-directory: desktop
       - run: cargo build --locked --release
         working-directory: desktop
+      - name: Record Windows binary provenance
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: |
+          $binary=Get-Item target/release/yasomi-desktop.exe
+          @{source_commit='${{ github.sha }}';engine_protocol=1;bytes=$binary.Length;sha256=(Get-FileHash $binary.FullName -Algorithm SHA256).Hash;runner='${{ runner.os }}';run='${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'} | ConvertTo-Json | Set-Content target/release/provenance.json
+      - name: Record Linux checksum and runtime baseline
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          sha256sum target/release/yasomi-desktop > target/release/SHA256SUMS
+          printf '%s\n' '${{ github.sha }}' > target/release/source-commit.txt
+          ldd target/release/yasomi-desktop > target/release/runtime-dependencies.txt
       - if: runner.os == 'Linux'
-        run: xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --snapshot docs/screenshots/ci-software.png
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --snapshot docs/screenshots/ci-software.png
         working-directory: desktop
       - if: runner.os == 'Windows'
-        run: |
-          $env:SLINT_BACKEND='winit-software'
-          $process=Start-Process -FilePath './target/release/yasomi-desktop.exe' -ArgumentList '--smoke-test','--snapshot','docs/screenshots/ci-software.png' -PassThru -Wait -WindowStyle Hidden
-          if($process.ExitCode -ne 0){exit $process.ExitCode}
+        run: ./tools/run-native-smoke.ps1 -Snapshot docs/screenshots/ci-software.png
         working-directory: desktop
       - name: Native presentation callbacks (Linux X11)
         if: runner.os == 'Linux'
@@ -42,6 +68,10 @@ jobs:
       - name: Native embedded fonts (Linux X11)
         if: runner.os == 'Linux'
         run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --no-system-fonts --light-smoke --snapshot docs/screenshots/ci-embedded-font.png
+        working-directory: desktop
+      - name: FemtoVG OpenGL compatibility (Linux Mesa llvmpipe)
+        if: runner.os == 'Linux'
+        run: timeout 60s xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 SLINT_BACKEND=winit-femtovg ./target/release/yasomi-desktop --smoke-test --no-system-fonts --snapshot docs/screenshots/ci-femtovg.png
         working-directory: desktop
       - name: Native software renderer (headless Wayland)
         if: runner.os == 'Linux'
@@ -65,15 +95,35 @@ jobs:
       - name: Native presentation callbacks (Windows)
         if: runner.os == 'Windows'
         working-directory: desktop
-        run: |
-          $env:SLINT_BACKEND='winit-software'
-          $process=Start-Process -FilePath './target/release/yasomi-desktop.exe' -ArgumentList '--presentation-smoke','--snapshot','docs/screenshots/ci-presentation.png' -PassThru -Wait -WindowStyle Hidden
-          if($process.ExitCode -ne 0){exit $process.ExitCode}
+        run: ./tools/run-native-smoke.ps1 -Mode presentation-smoke -Snapshot docs/screenshots/ci-presentation.png
+      - name: Native embedded fonts and light theme (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -NoSystemFonts -Light -Snapshot docs/screenshots/ci-embedded-font.png
       - name: Native Windows assistive activation
         if: runner.os == 'Windows'
         working-directory: desktop
         run: powershell.exe -NoProfile -File tools/accessibility-smoke.ps1 -Executable target/release/yasomi-desktop.exe
+      - name: Opt-in live native workflow (Windows)
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.live_smoke
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode live-smoke -Snapshot docs/screenshots/ci-live.png -Metrics docs/benchmarks/ci-live.application.json
+      - name: Opt-in live native workflow (Linux X11)
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.live_smoke
+        working-directory: desktop
+        run: timeout 65s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --live-smoke --snapshot docs/screenshots/ci-live.png --metrics docs/benchmarks/ci-live.application.json
+      - name: Opt-in Windows benchmark
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.benchmark
+        working-directory: desktop
+        run: ./tools/benchmark.ps1 -Output docs/benchmarks/ci-windows-software.json
+      - name: Generate dependency SBOM (Linux)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          cargo install cargo-cyclonedx --version 0.5.10 --locked
+          cargo cyclonedx --all --format json --spec-version 1.6 --override-filename yasomi-desktop-dependencies
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
         with:
           name: native-desktop-${{ runner.os }}
           path: |
@@ -81,14 +131,31 @@ jobs:
             desktop/target/release/yasomi-desktop.exe
             desktop/docs/screenshots/ci-software.png
             desktop/docs/screenshots/ci-presentation.png
+            desktop/docs/screenshots/ci-presentation.filters.png
             desktop/docs/screenshots/ci-wayland.png
             desktop/docs/screenshots/ci-embedded-font.png
+            desktop/docs/screenshots/ci-femtovg.png
+            desktop/docs/screenshots/ci-live.png
             desktop/docs/screenshots/accessibility-settings.png
+            desktop/docs/benchmarks/ci-*.json
+            desktop/target/release/provenance.json
+            desktop/target/release/SHA256SUMS
+            desktop/target/release/source-commit.txt
+            desktop/target/release/runtime-dependencies.txt
+            desktop/yasomi-desktop-dependencies.json
+            desktop/LICENSE
+            desktop/assets/fonts/OFL.txt
+            desktop/assets/fonts/README.md
             desktop/target/weston.log
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - run: cargo install cargo-audit --version 0.23.0 --locked
-      - run: cargo audit
+      - run: cargo audit --json > docs/benchmarks/ci-dependency-audit.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: native-desktop-audit
+          path: docs/benchmarks/ci-dependency-audit.json
 

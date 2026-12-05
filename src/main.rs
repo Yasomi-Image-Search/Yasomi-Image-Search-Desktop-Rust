@@ -8,6 +8,7 @@ mod animation;
 mod app;
 mod colors;
 mod downloads;
+mod filter_controls;
 mod fonts;
 mod layout;
 mod models;

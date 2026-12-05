@@ -215,15 +215,20 @@ impl Context {
                         if filter.is_empty() {
                             return Some(p);
                         }
-                        let source = p.group.sources.iter().find(|s| s.provider == filter)?;
+                        let source = crate::presentation::provider_source(&p.group, &filter, &preferences)?;
                         p.index = items
                             .iter()
-                            .position(|m| m.key() == yasomi_engine::results::media_key(source))?;
+                            .position(|m| m.key() == yasomi_engine::results::media_key(&source))?;
                         p.media =
-                            serde_json::from_value(serde_json::to_value(source).ok()?).ok()?;
+                            serde_json::from_value(serde_json::to_value(&source).ok()?).ok()?;
                         Some(p)
                     })
                     .collect::<Vec<_>>();
+                let fetched_count = items.len();
+                let mut media_types = vec!["Any reported type".into(), "Image".into()];
+                if items.iter().any(|m| m.extra.get("media_type").and_then(|v| v.as_str()) == Some("gif")) || preferences.filters.media_types.iter().any(|t| t == "gif") {
+                    media_types.push("GIF".into());
+                }
                 let _ = context.ui.clone().upgrade_in_event_loop(move |ui| {
                     if context.generation.load(Ordering::SeqCst) != generation
                         || context.render_revision.load(Ordering::SeqCst) != revision
@@ -242,6 +247,9 @@ impl Context {
                     *context.result_groups.lock().unwrap() = group_map;
                     *context.display_order.lock().unwrap() =
                         prepared.iter().map(|p| p.index).collect();
+                    ui.set_result_summary(format!("{} displayed groups · {} fetched source records · filters use reported metadata", prepared.len(), fetched_count).into());
+                    ui.set_filter_media_types(ModelRc::new(VecModel::from(media_types)));
+                    ui.set_metadata_filters_active(crate::filter_controls::active(&preferences.filters));
                     ui.set_result_providers(ModelRc::new(VecModel::from(tabs)));
                     let columns = ui.get_columns().max(1) as usize;
                     let layout = crate::presentation::layout(
@@ -1142,6 +1150,30 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ctx.render(ctx.generation.load(Ordering::SeqCst));
     });
     let ctx = context.clone();
+    ui.on_apply_metadata_filters(move || {
+        if let Some(ui) = ctx.ui.upgrade() {
+            match crate::filter_controls::read(&ui) {
+                Ok(filters) => {
+                    ctx.preferences.lock().unwrap().filters = filters;
+                    ctx.persist_preferences();
+                    ui.set_show_metadata_filters(false);
+                    ctx.render(ctx.generation.load(Ordering::SeqCst));
+                }
+                Err(error) => ctx.status(error),
+            }
+        }
+    });
+    let ctx = context.clone();
+    ui.on_clear_metadata_filters(move || {
+        let filters = yasomi_engine::filters::MetadataFilters::default();
+        if let Some(ui) = ctx.ui.upgrade() {
+            crate::filter_controls::apply(&ui, &filters);
+        }
+        ctx.preferences.lock().unwrap().filters = filters;
+        ctx.persist_preferences();
+        ctx.render(ctx.generation.load(Ordering::SeqCst));
+    });
+    let ctx = context.clone();
     ui.on_filter_history(move || {
         if let Some(ui) = ctx.ui.upgrade() {
             refresh_history(&ctx, ui.get_query().to_string());
@@ -1564,6 +1596,53 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(path) = snapshot_argument() {
                         save_snapshot(&ui, &path).expect("offline presentation snapshot");
                     }
+                    ctx.next_pages.lock().unwrap().insert("wikimedia".into(), 2);
+                    ui.set_filter_author("Bob".into());
+                    ui.set_filter_min_width("0".into());
+                    ui.invoke_apply_metadata_filters();
+                    assert!(
+                        ctx.preferences
+                            .lock()
+                            .unwrap()
+                            .filters
+                            .author_contains
+                            .is_empty()
+                    );
+                    ui.set_filter_min_width("".into());
+                    ui.set_filter_published_from("2024-02-30".into());
+                    ui.invoke_apply_metadata_filters();
+                    assert!(
+                        ctx.preferences
+                            .lock()
+                            .unwrap()
+                            .filters
+                            .author_contains
+                            .is_empty()
+                    );
+                    ui.set_filter_published_from("".into());
+                    ui.set_filter_reusable(true);
+                    ui.invoke_apply_metadata_filters();
+                } else if phase.get() == 7 && ctx.display_order.lock().unwrap().len() == 2 {
+                    assert_eq!(
+                        ctx.preferences.lock().unwrap().filters.author_contains,
+                        "Bob"
+                    );
+                    ui.set_result_provider_filter("openverse".into());
+                    ui.invoke_presentation_changed();
+                    phase.set(8);
+                } else if phase.get() == 8 && ctx.display_order.lock().unwrap().is_empty() {
+                    assert_eq!(ctx.next_pages.lock().unwrap().get("wikimedia"), Some(&2));
+                    ui.set_result_provider_filter("".into());
+                    ui.invoke_presentation_changed();
+                    ui.invoke_clear_metadata_filters();
+                    phase.set(9);
+                } else if phase.get() == 9 && ctx.display_order.lock().unwrap().len() == 3 {
+                    phase.set(10);
+                    ui.set_show_metadata_filters(true);
+                    if let Some(path) = snapshot_argument() {
+                        save_snapshot(&ui, &path.with_extension("filters.png"))
+                            .expect("metadata filter controls snapshot");
+                    }
                     let _ = ui.hide();
                     let _ = slint::quit_event_loop();
                 }
@@ -1815,6 +1894,7 @@ fn parse_accent(value: &str) -> Option<slint::Color> {
     ))
 }
 fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
+    crate::filter_controls::apply(ui, &p.filters);
     ui.set_private_mode(p.private);
     ui.set_performance_mode(p.performance);
     ui.set_reduced_motion(p.reduced_motion);

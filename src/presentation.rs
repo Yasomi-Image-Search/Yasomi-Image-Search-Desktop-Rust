@@ -8,6 +8,25 @@ pub struct Presented {
     pub group: Arc<ResultGroup>,
 }
 pub type Pixels = HashMap<String, (u32, u32, Arc<Vec<u8>>)>;
+pub fn provider_source(
+    group: &ResultGroup,
+    provider: &str,
+    preferences: &Preferences,
+) -> Option<yasomi_engine::Media> {
+    let sources = group
+        .sources
+        .iter()
+        .filter(|s| s.provider == provider)
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut selected = vec![ResultGroup {
+        representative: sources.first()?.clone(),
+        sources,
+        visually_similar: group.visually_similar,
+    }];
+    preferences.filters.apply(&mut selected).ok()?;
+    selected.pop().map(|g| g.representative)
+}
 fn normalized(media: &Media) -> Result<yasomi_engine::Media, String> {
     let defaults = yasomi_engine::Media::empty(
         &media.provider,
@@ -53,9 +72,11 @@ pub fn prepare(
     }
     let mut groups = yasomi_engine::results::group(normalized, &evidence, p.visual_matching)
         .map_err(|e| e.to_string())?;
+    p.filters.apply(&mut groups).map_err(|e| e.to_string())?;
     let ordering = match p.result_ordering.as_str() {
         "Local relevance" => Ordering::LocalRelevance,
         "Provider order" => Ordering::ProviderOrder,
+        "Newest reported day" => Ordering::NewestReportedDate,
         _ => Ordering::Balanced,
     };
     yasomi_engine::results::order(&mut groups, query, ordering, provider_order)
@@ -149,6 +170,55 @@ pub fn layout(items: &[Presented], width: f32, columns: usize, mode: i32) -> Lay
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn metadata_filters_choose_matching_sources_without_losing_aliases_or_tab_constraints() {
+        let a = Media {
+            provider: "openverse".into(),
+            id: "a".into(),
+            author: Some("Alice".into()),
+            source_url: "https://example.org/a".into(),
+            original_url: Some("https://example.org/shared.jpg".into()),
+            extra: std::collections::BTreeMap::from([
+                ("width".into(), 1000.into()),
+                ("height".into(), 600.into()),
+            ]),
+            ..Default::default()
+        };
+        let mut b = a.clone();
+        b.provider = "wikimedia".into();
+        b.id = "b".into();
+        b.author = Some("Bob".into());
+        b.source_url = "https://example.org/b".into();
+        b.extra.insert("width".into(), 2000.into());
+        b.extra.insert("published_at".into(), "2024-02-29".into());
+        let mut c = b.clone();
+        c.id = "c".into();
+        c.source_url = "https://example.org/c".into();
+        c.original_url = Some("https://example.org/new.jpg".into());
+        c.extra.insert("published_at".into(), "2026-01-01".into());
+        let p = Preferences {
+            result_ordering: "Newest reported day".into(),
+            filters: yasomi_engine::filters::MetadataFilters {
+                min_width: Some(2000),
+                author_contains: "Bob".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let groups = prepare(&[a, b, c], &p, "", &[], &HashMap::new()).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].index, 2);
+        assert_eq!(groups[1].index, 1);
+        assert_eq!(groups[1].group.sources.len(), 2);
+        assert!(provider_source(&groups[1].group, "openverse", &p).is_none());
+        assert_eq!(
+            provider_source(&groups[1].group, "wikimedia", &p)
+                .unwrap()
+                .author
+                .as_deref(),
+            Some("Bob")
+        );
+    }
     #[test]
     fn optional_visual_matching_requires_permitted_rights_and_labels_similarity() {
         let a = Media {

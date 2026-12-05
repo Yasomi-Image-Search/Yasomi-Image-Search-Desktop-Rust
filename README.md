@@ -34,9 +34,13 @@ The executable embeds Noto Sans with its [OFL license](assets/fonts/OFL.txt) to 
 
 ## Verification
 
+CI builds on Windows and Ubuntu 22.04 and checks native X11/Wayland, embedded fonts, metadata-filter callbacks and Windows UI Automation. FemtoVG compatibility uses Mesa llvmpipe on the Linux runner; it is not a hardware GPU benchmark. Manual workflow dispatch offers separate opt-in real Openverse workflows and a Windows benchmark. Artifacts retain screenshots, source revision, checksums, runtime dependencies, audit output and a generated SBOM. Final packaging remains in Installer.
+
 Settings includes manual stable/prerelease update checks using the Installer's signed metadata verifier. An authenticated publisher public key must be provisioned at build time; unconfigured builds say so and disable checks. Release notes preserve package signing status and no package is silently executed. See [update configuration](docs/UPDATES.md).
 
 Balanced, local-relevance and provider-order controls feed source-preserving exact duplicate groups. Optional thumbnail similarity is restricted to permitted rights and labeled visually similar. Unified masonry, grouped sections, horizontal side-by-side sections and provider tabs retain every source attribution in the viewer. The in-memory encoded-thumbnail cache has working budget, expiry, disable and clear controls; provider restrictions remain enforced.
+
+The Metadata filters panel applies reported size, orientation, aspect, format/type, reusable-license, creator and publication-day criteria to already-fetched records. Unknown values do not match an active constraint. Newest reported day keeps unknown dates last. The UI distinguishes displayed groups from fetched source records, and provider pagination remains available independently. A matching duplicate source becomes the representative while every source attribution remains available. These are local predicates, not additional provider-side search capabilities.
 
 Deterministic tests cover native image decoding, animation frames, layout bounds, migration preservation, account-content formatting, download path/policy boundaries, typed preferences and transactional backup merging. Native smoke modes use isolated temporary data, not the user's normal database.
 
