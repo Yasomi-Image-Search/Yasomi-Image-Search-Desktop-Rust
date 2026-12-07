@@ -14,7 +14,9 @@ if ($Snapshot) { $nativeArguments += @('--snapshot', ('"{0}"' -f $Snapshot)) }
 if ($Metrics) { $nativeArguments += @('--metrics', ('"{0}"' -f $Metrics)) }
 if ($NoSystemFonts) { $nativeArguments += '--no-system-fonts' }
 if ($Light) { $nativeArguments += '--light-smoke' }
-$process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -ArgumentList $nativeArguments -PassThru -WindowStyle Hidden
+$errorLog = Join-Path (Get-Location) "target/native-$Mode-$Renderer.stderr.log"
+$env:RUST_BACKTRACE = '1'
+$process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -ArgumentList $nativeArguments -RedirectStandardError $errorLog -PassThru -WindowStyle Hidden
 try {
     if (-not $process.WaitForExit(60000)) { throw "Native $Mode exceeded 60 seconds." }
     $process.WaitForExit()
@@ -23,5 +25,6 @@ try {
 } finally {
     $process.Refresh()
     if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    if (Test-Path -LiteralPath $errorLog) { Get-Content -LiteralPath $errorLog }
     $process.Dispose()
 }

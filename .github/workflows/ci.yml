@@ -201,6 +201,7 @@ jobs:
             desktop/assets/fonts/OFL.txt
             desktop/assets/fonts/README.md
             desktop/target/weston.log
+            desktop/target/native-*.log
   audit:
     if: github.event_name != 'workflow_dispatch' || !inputs.refresh_json_lock
     needs: format

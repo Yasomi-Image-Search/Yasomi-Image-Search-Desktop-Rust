@@ -110,8 +110,8 @@ impl Preferences {
     }
 }
 
-pub fn data_dir() -> Result<PathBuf, String> {
-    if std::env::args().any(|arg| {
+pub fn isolated_run() -> bool {
+    std::env::args().any(|arg| {
         matches!(
             arg.as_str(),
             "--smoke-test"
@@ -120,7 +120,10 @@ pub fn data_dir() -> Result<PathBuf, String> {
                 | "--ui-automation-smoke"
                 | "--startup-smoke"
         )
-    }) {
+    })
+}
+pub fn data_dir() -> Result<PathBuf, String> {
+    if isolated_run() {
         return Ok(std::env::temp_dir()
             .join("yasomi-native-smoke")
             .join(std::process::id().to_string()));

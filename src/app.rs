@@ -128,7 +128,10 @@ impl Context {
                         context.provider_cards_now(&ui);
                     });
                 }
-                Err(_) => {
+                Err(error) => {
+                    if storage::isolated_run() {
+                        eprintln!("Isolated preference hydration failed: {error}");
+                    }
                     context.startup.fail();
                     let _ = context.ui.upgrade_in_event_loop(|ui| {
                         ui.set_preferences_ready(false);
@@ -160,7 +163,7 @@ impl Context {
     }
     fn provider_cards_now(&self, ui: &AppWindow) {
         let context = self;
-        let p = context.preferences.lock().unwrap();
+        let p = context.preferences.lock().unwrap().clone();
         let category = ui.get_category();
         let mut providers: Vec<_> = context
             .providers
@@ -210,7 +213,7 @@ impl Context {
                 })
                 .collect::<Vec<_>>(),
         )));
-        let selected = context.selected.lock().unwrap();
+        let selected = context.selected.lock().unwrap().clone();
         ui.set_provider_pinned(p.pinned.contains(&selected));
         ui.set_provider_hidden(p.hidden.contains(&selected));
         ui.set_provider_favorite(p.favorite_providers.contains(&selected));
@@ -1492,11 +1495,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|arg| arg == "--smoke-test") {
         let weak = ui.as_weak();
         let started = std::cell::Cell::new(false);
+        let waiting = std::time::Instant::now();
         navigation_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(100),
             move || {
                 if let Some(ui) = weak.upgrade() {
+                    assert!(waiting.elapsed() < Duration::from_secs(20), "Navigation/readiness timed out: ready={}, failed={}, status={}", ui.get_preferences_ready(), ui.get_preferences_failed(), ui.get_status());
                     if !ui.get_preferences_ready() || started.replace(true) {
                         return;
                     }
