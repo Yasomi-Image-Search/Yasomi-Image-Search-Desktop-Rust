@@ -1581,7 +1581,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let weak = ui.as_weak();
                     ctx.runtime.spawn_blocking(move || {
                         assert!(
-                            storage::history(None)
+                            storage::search_history("")
                                 .expect("isolated history read")
                                 .is_empty()
                         );
