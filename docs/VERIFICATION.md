@@ -1,5 +1,9 @@
 # Native desktop verification
 
+## December 7 dependency advisory follow-up
+
+Hosted audit run `47863513718` found newly published `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650` against locked serde_json 1.0.154. Earlier zero-vulnerability audit results below are historical and do not clear that lockfile. Hosted lock-refresh run `47865246780` generated a source patch resolving serde_json to 1.0.157, and the client minimum is now 1.0.157. The patch also retains the resolver's corrected bindgen/syn dependency edge. A fresh complete hosted audit/build/runtime run is required before calling the patched candidate security-green.
+
 ## Remote verification and local filters
 
 Hosted run `47515542362` for `016977f` passed all Windows checks, including the 26 tests, real UI Automation, native filter callbacks, embedded fonts/light mode, live Openverse workflow and benchmark. Ubuntu 22.04 passed tests/build, native filters, X11, headless Wayland and FemtoVG with Mesa; its opt-in live test exposed an overwritten temporary download directory and missing XDG Downloads fallback. The follow-up fixes are verified separately on a feature branch; the failed Linux live check is not reported as success.
