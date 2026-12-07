@@ -1501,7 +1501,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             Duration::from_millis(100),
             move || {
                 if let Some(ui) = weak.upgrade() {
-                    assert!(waiting.elapsed() < Duration::from_secs(20), "Navigation/readiness timed out: ready={}, failed={}, status={}", ui.get_preferences_ready(), ui.get_preferences_failed(), ui.get_status());
+                    assert!(
+                        waiting.elapsed() < Duration::from_secs(20),
+                        "Navigation/readiness timed out: ready={}, failed={}, status={}",
+                        ui.get_preferences_ready(),
+                        ui.get_preferences_failed(),
+                        ui.get_status()
+                    );
                     if !ui.get_preferences_ready() || started.replace(true) {
                         return;
                     }
