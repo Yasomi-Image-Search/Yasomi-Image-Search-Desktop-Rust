@@ -1,9 +1,14 @@
 name: Native desktop
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
+      refresh_json_lock:
+        description: Generate a hosted lockfile patch for serde_json 1.0.157
+        type: boolean
+        default: false
       live_smoke:
         description: Run real Openverse native search/download workflows
         type: boolean
@@ -13,11 +18,26 @@ on:
         type: boolean
         default: false
 concurrency:
-  group: native-${{ github.workflow }}-${{ github.ref }}
+  group: native-${{ github.workflow }}-${{ github.ref }}${{ inputs.refresh_json_lock && '-lock-refresh' || '' }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
+  json-lock:
+    if: github.event_name == 'workflow_dispatch' && inputs.refresh_json_lock
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: rustup toolchain install stable --profile minimal
+      - run: |
+          cargo update -p serde_json --precise 1.0.157
+          git diff --binary -- Cargo.lock > serde-json-lock.patch
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: native-desktop-json-lock
+          path: |
+            serde-json-lock.patch
+            Cargo.lock
   format:
     runs-on: ubuntu-22.04
     steps:
@@ -37,6 +57,7 @@ jobs:
   secrets:
     uses: Yasomi-Image-Search/.github/.github/workflows/secret-scan.yml@e0891e02d50bc1dbdd488406a68cd2749e928a5b
   native:
+    if: github.event_name != 'workflow_dispatch' || !inputs.refresh_json_lock
     needs: format
     timeout-minutes: 60
     strategy:
@@ -181,6 +202,7 @@ jobs:
             desktop/assets/fonts/README.md
             desktop/target/weston.log
   audit:
+    if: github.event_name != 'workflow_dispatch' || !inputs.refresh_json_lock
     needs: format
     runs-on: ubuntu-latest
     steps:
