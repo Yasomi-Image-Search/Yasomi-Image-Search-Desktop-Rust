@@ -198,7 +198,7 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
 
 pub struct CollectionCardData {
     pub name: String,
-    pub count: usize,
+    pub count: i64,
     pub cover: Option<Media>,
 }
 pub fn collection_page(page: usize) -> Result<(Vec<CollectionCardData>, bool), String> {
@@ -229,7 +229,7 @@ fn collection_page_from(
             .query_row(
                 "SELECT count(*) FROM collection_items WHERE collection=?1",
                 [&name],
-                |r| r.get::<_, usize>(0),
+                |r| r.get::<_, i64>(0),
             )
             .map_err(|e| e.to_string())?;
         let cover=db.query_row("SELECT i.media FROM collection_items i LEFT JOIN collection_covers c ON c.collection=i.collection AND c.key=i.key WHERE i.collection=?1 ORDER BY c.key IS NULL,i.key LIMIT 1",[&name],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?.map(|raw|serde_json::from_str::<Media>(&raw).map_err(|e|e.to_string())).transpose()?;
@@ -680,7 +680,7 @@ fn metadata_permitted(provider: &str) -> bool {
 mod tests {
     #[test]
     fn covers_follow_membership_rename_and_typed_backup_without_overwriting_existing_cover() {
-        let mut db = Connection::open_in_memory().unwrap();
+        let db = Connection::open_in_memory().unwrap();
         migrate(&db).unwrap();
         db.execute("INSERT INTO collections(name) VALUES('Gallery')", [])
             .unwrap();
