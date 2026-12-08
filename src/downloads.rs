@@ -92,13 +92,10 @@ impl Queue {
                 let _ = self.ui.upgrade_in_event_loop(|ui| ui.set_status("Download queue is full (32 pending transfers). Finish or cancel a transfer first.".into()));
                 return;
             }
-            let Ok(index) = self.next_id.fetch_update(
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-                |id| (id < i32::MAX as usize).then_some(id + 1),
-            ) else {
-                return;
-            };
+            // Allocation is serialized by the jobs lock.
+            let index = self.next_id.load(std::sync::atomic::Ordering::Relaxed);
+            if index >= i32::MAX as usize { return; }
+            self.next_id.store(index + 1, std::sync::atomic::Ordering::Relaxed);
             jobs.push(Job {
                 id: index,
                 media,
@@ -357,12 +354,12 @@ async fn stream_download(
         if total.is_some_and(|expected|expected!=received){return Err("Download length does not match the provider response".into());}
         let format=image::guess_format(&header).map_err(|_|"Download is not a recognized raster image")?;
         if !matches!(format,image::ImageFormat::Png|image::ImageFormat::Jpeg|image::ImageFormat::Gif|image::ImageFormat::WebP){return Err("Unsupported raster image format".into());}
-        let extension=format.extensions_str().first().ok_or("No file extension")?;let name=filename(media,&p.filename_template,extension)?;
+        let extension=format.extensions_str().first().copied().ok_or("No file extension")?;let name=filename(media,&p.filename_template,extension)?;
         file.sync_all().await.map_err(|e|e.to_string())?;drop(file);
         // Check cancellation inside the blocking publication worker, immediately
         // before each atomic no-overwrite link, including after collision retries.
-        let part=temporary.clone();let destination=directory.clone();let extension=extension.to_owned();let token=cancel.clone();
-        let candidate=tokio::task::spawn_blocking(move||publish_completed(&part,&destination,&name,&extension,&token)).await.map_err(|e|e.to_string())??;
+        let part=temporary.clone();let destination=directory.clone();let token=cancel.clone();
+        let candidate=tokio::task::spawn_blocking(move||publish_completed(&part,&destination,&name,extension,&token)).await.map_err(|e|e.to_string())??;
         progress(received,total);
         let path=candidate.clone();let source=media.source_url.clone();
         match tokio::task::spawn_blocking(move||committed_receipt(path,|path|storage::record_download(&path.to_string_lossy(),&source))).await {
