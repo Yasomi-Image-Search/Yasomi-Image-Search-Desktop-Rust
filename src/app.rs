@@ -657,9 +657,12 @@ impl Context {
                     drop(browser);
                     // Page replacement invalidates raw card indices. Close the viewer first.
                     ui.set_show_viewer(false);
+                    ui.set_media_cards(ModelRc::default());
+                    context.display_order.lock().unwrap().clear();
                     *context.playback.lock().unwrap()=None;
                     *context.media.lock().unwrap()=items;
                     *context.next_pages.lock().unwrap()=next;
+                    ui.set_status(format!("{} source records · One bounded page per source. Previous pages can be fetched again.",context.media.lock().unwrap().len()).into());
                     { let mut metrics=context.metrics.lock().unwrap(); if metrics.search_first_response_ms.is_none() {metrics.search_first_response_ms=metrics.search_started.map(|t|t.elapsed().as_millis());} metrics.results=context.media.lock().unwrap().len(); }
                     context.browsing_controls();
                     context.render(generation);

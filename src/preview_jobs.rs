@@ -75,13 +75,26 @@ mod tests {
     #[test]
     fn obsolete_waiter_releases_without_waiting_for_a_decode_slot() {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let slots = tokio::sync::Semaphore::new(0);
+            let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
             let mut jobs = Jobs::default();
             let ticket = jobs.request("a").unwrap();
+            let queued = std::sync::Arc::new(tokio::sync::Notify::new());
+            let worker_slots = slots.clone();
+            let worker_queued = queued.clone();
+            let cancelled_ticket = ticket.clone();
+            let worker = tokio::spawn(async move {
+                worker_queued.notify_one();
+                tokio::select! { biased; _ = cancelled_ticket.cancel.cancelled() => true, _ = worker_slots.acquire() => false }
+            });
+            queued.notified().await;
             jobs.clear();
-            let cancelled = tokio::select! { biased; _ = ticket.cancel.cancelled() => true, _ = slots.acquire() => false };
-            assert!(cancelled);
-            assert!(jobs.request("a").is_some());
+            assert!(tokio::time::timeout(std::time::Duration::from_secs(1),worker).await.unwrap().unwrap());
+            let fresh = jobs.request("a").unwrap();
+            slots.add_permits(1);
+            let permit = tokio::select! { biased; _=fresh.cancel.cancelled()=>panic!("fresh request was cancelled"), p=slots.acquire()=>p.unwrap() };
+            drop(permit);
+            assert!(!jobs.publish("a",&ticket,||panic!("old queued request replaced new request")));
+            assert!(jobs.publish("a",&fresh,||{}));
         });
     }
 }
