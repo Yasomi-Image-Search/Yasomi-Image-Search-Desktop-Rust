@@ -140,7 +140,9 @@ fn connection() -> Result<Connection, String> {
 }
 fn open_database(path: &Path) -> Result<Connection, String> {
     static DATABASE_INITIALIZATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _initialization = DATABASE_INITIALIZATION.lock().map_err(|_| "Database initialization worker stopped".to_owned())?;
+    let _initialization = DATABASE_INITIALIZATION
+        .lock()
+        .map_err(|_| "Database initialization worker stopped".to_owned())?;
     let db = Connection::open(path).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
@@ -564,25 +566,42 @@ mod tests {
     use super::*;
     #[test]
     fn concurrent_startup_connections_preserve_both_workers_without_schema_lock_races() {
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let directory = std::env::temp_dir().join(format!("yasomi-schema-{}-{nonce}", std::process::id()));
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("yasomi-schema-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let database = directory.join("desktop.db");
         let barrier = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
-            let workers = (0..2).map(|worker| {
-                let path = &database;
-                let barrier = &barrier;
-                scope.spawn(move || {
-                    barrier.wait();
-                    let db = open_database(path).unwrap();
-                    db.execute("INSERT INTO preferences(key,value) VALUES(?1,'{}')", [format!("worker-{worker}")]).unwrap();
+            let workers = (0..2)
+                .map(|worker| {
+                    let path = &database;
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        let db = open_database(path).unwrap();
+                        db.execute(
+                            "INSERT INTO preferences(key,value) VALUES(?1,'{}')",
+                            [format!("worker-{worker}")],
+                        )
+                        .unwrap();
+                    })
                 })
-            }).collect::<Vec<_>>();
-            for worker in workers { worker.join().unwrap(); }
+                .collect::<Vec<_>>();
+            for worker in workers {
+                worker.join().unwrap();
+            }
         });
         let db = open_database(&database).unwrap();
-        assert_eq!(db.query_row("SELECT count(*) FROM preferences", [], |row| row.get::<_, u32>(0)).unwrap(), 2);
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM preferences", [], |row| row
+                .get::<_, u32>(0))
+                .unwrap(),
+            2
+        );
         drop(db);
         std::fs::remove_dir_all(directory).unwrap();
     }
