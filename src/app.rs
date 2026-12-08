@@ -12,7 +12,6 @@ use std::{
     time::Duration,
 };
 
-
 const MAX_THUMBNAIL_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -422,7 +421,9 @@ impl Context {
     }
 
     fn load_thumbnail(&self, key: String, url: String, generation: u64) {
-        let Some(ticket) = self.pending_thumbnails.lock().unwrap().request(&key) else { return; };
+        let Some(ticket) = self.pending_thumbnails.lock().unwrap().request(&key) else {
+            return;
+        };
         let context = self.clone();
         self.runtime.spawn(async move {
             let permit = tokio::select! { biased; _ = ticket.cancel.cancelled() => return, permit = context.image_slots.clone().acquire_owned() => permit };
@@ -472,74 +473,164 @@ impl Context {
 
     fn browsing_controls(&self) {
         let browser = self.browser.lock().unwrap();
-        let rows = browser.windows.iter().map(|(id, w)| crate::BrowseRow {
-            id: id.clone().into(),
-            detail: format!("{} · page {}{}{}", id, w.page, if w.busy { " · loading" } else { "" }, if w.error.is_empty() { String::new() } else { format!(" · {}", w.error) }).into(),
-            previous: w.page > 1 && !w.busy,
-            next: w.next.is_some() && !w.busy,
-            retry: w.failed.is_some() && !w.busy,
-        }).collect::<Vec<_>>();
+        let rows = browser
+            .windows
+            .iter()
+            .map(|(id, w)| crate::BrowseRow {
+                id: id.clone().into(),
+                detail: format!(
+                    "{} · page {}{}{}",
+                    id,
+                    w.page,
+                    if w.busy { " · loading" } else { "" },
+                    if w.error.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {}", w.error)
+                    }
+                )
+                .into(),
+                previous: w.page > 1 && !w.busy,
+                next: w.next.is_some() && !w.busy,
+                retry: w.failed.is_some() && !w.busy,
+            })
+            .collect::<Vec<_>>();
         let busy = browser.busy();
         let failed = browser.windows.values().any(|w| !w.error.is_empty());
-        let more = browser.windows.values().any(|w| w.next.is_some() && !w.busy);
+        let more = browser
+            .windows
+            .values()
+            .any(|w| w.next.is_some() && !w.busy);
         drop(browser);
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
-            ui.set_browse_providers(ModelRc::new(VecModel::from(rows.iter().map(|r|r.id.clone()).collect::<Vec<_>>())));
+            ui.set_browse_providers(ModelRc::new(VecModel::from(
+                rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+            )));
             ui.set_browse_rows(ModelRc::new(VecModel::from(rows)));
-            if failed { ui.set_show_source_pages(true); }
+            if failed {
+                ui.set_show_source_pages(true);
+            }
             ui.set_busy(busy);
             ui.set_can_load_more(more);
         });
     }
     fn search(&self, query: String, append: bool, private: bool, safe_only: bool) {
-        if !self.require_preferences() { return; }
+        if !self.require_preferences() {
+            return;
+        }
         if append {
-            let pages = self.browser.lock().unwrap().windows.iter().filter_map(|(id,w)| (!w.busy).then_some(w.next).flatten().map(|p|(id.clone(),p))).collect();
+            let pages = self
+                .browser
+                .lock()
+                .unwrap()
+                .windows
+                .iter()
+                .filter_map(|(id, w)| {
+                    (!w.busy)
+                        .then_some(w.next)
+                        .flatten()
+                        .map(|p| (id.clone(), p))
+                })
+                .collect();
             self.request_pages(pages);
             return;
         }
-        if query.trim().is_empty() { self.status("Enter a search term to begin."); return; }
+        if query.trim().is_empty() {
+            self.status("Enter a search term to begin.");
+            return;
+        }
         self.generation.fetch_add(1, Ordering::SeqCst);
         let cancellation = yasomi_engine::CancellationToken::new();
-        { let mut active=self.cancellation.lock().unwrap(); active.cancel(); *active=cancellation; }
+        {
+            let mut active = self.cancellation.lock().unwrap();
+            active.cancel();
+            *active = cancellation;
+        }
         self.pending_thumbnails.lock().unwrap().clear();
         self.next_pages.lock().unwrap().clear();
         self.media.lock().unwrap().clear();
         *self.current_query.lock().unwrap() = query.clone();
-        let preferences=self.preferences.lock().unwrap().clone();
-        let selected=self.selected.lock().unwrap().clone();
-        let providers=self.providers.iter().filter(|p| p.search && (if selected.is_empty() { !preferences.disabled.contains(&p.id) } else { p.id==selected })).map(|p|(p.id.clone(),1)).collect::<Vec<_>>();
-        *self.browser.lock().unwrap()=crate::browsing::Browser::new(safe_only, preferences.blocklist.split(',').map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect());
-        { let mut metrics=self.metrics.lock().unwrap(); metrics.search_started=Some(std::time::Instant::now()); metrics.search_first_response_ms=None; metrics.search_first_thumbnail_ms=None; }
-        if !private { self.runtime.spawn_blocking(move || storage::history(Some(&query))); }
-        if providers.is_empty() { self.status("No searchable providers are enabled."); }
+        let preferences = self.preferences.lock().unwrap().clone();
+        let selected = self.selected.lock().unwrap().clone();
+        let providers = self
+            .providers
+            .iter()
+            .filter(|p| {
+                p.search
+                    && (if selected.is_empty() {
+                        !preferences.disabled.contains(&p.id)
+                    } else {
+                        p.id == selected
+                    })
+            })
+            .map(|p| (p.id.clone(), 1))
+            .collect::<Vec<_>>();
+        *self.browser.lock().unwrap() = crate::browsing::Browser::new(
+            safe_only,
+            preferences
+                .blocklist
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        );
+        {
+            let mut metrics = self.metrics.lock().unwrap();
+            metrics.search_started = Some(std::time::Instant::now());
+            metrics.search_first_response_ms = None;
+            metrics.search_first_thumbnail_ms = None;
+        }
+        if !private {
+            self.runtime
+                .spawn_blocking(move || storage::history(Some(&query)));
+        }
+        if providers.is_empty() {
+            self.status("No searchable providers are enabled.");
+        }
         self.render(self.generation.load(Ordering::SeqCst));
         self.request_pages(providers);
     }
     fn browse_provider(&self, id: &str, action: &str) {
-        if !self.require_preferences() { return; }
-        let page=self.browser.lock().unwrap().windows.get(id).and_then(|w| {
-            if w.busy { return None; }
-            match action { "previous" => (w.page>1).then(|| w.page-1), "next" => w.next, "retry"=>w.failed, _=>None }
+        if !self.require_preferences() {
+            return;
+        }
+        let page = self.browser.lock().unwrap().windows.get(id).and_then(|w| {
+            if w.busy {
+                return None;
+            }
+            match action {
+                "previous" => (w.page > 1).then(|| w.page - 1),
+                "next" => w.next,
+                "retry" => w.failed,
+                _ => None,
+            }
         });
-        if let Some(page)=page { self.request_pages(vec![(id.into(),page)]); }
+        if let Some(page) = page {
+            self.request_pages(vec![(id.into(), page)]);
+        }
     }
-    fn request_pages(&self, pages: Vec<(String,u32)>) {
-        let generation=self.generation.load(Ordering::SeqCst);
-        let query=self.current_query.lock().unwrap().clone();
-        let cancel=self.cancellation.lock().unwrap().clone();
-        let mut browser=self.browser.lock().unwrap();
-        let safe_only=browser.safe_only;
-        let excluded_tags=browser.excluded_tags.clone();
-        let requests=pages.into_iter().filter_map(|(id,page)| browser.begin(&id,page).map(|epoch|(id,page,epoch))).collect::<Vec<_>>();
+    fn request_pages(&self, pages: Vec<(String, u32)>) {
+        let generation = self.generation.load(Ordering::SeqCst);
+        let query = self.current_query.lock().unwrap().clone();
+        let cancel = self.cancellation.lock().unwrap().clone();
+        let mut browser = self.browser.lock().unwrap();
+        let safe_only = browser.safe_only;
+        let excluded_tags = browser.excluded_tags.clone();
+        let requests = pages
+            .into_iter()
+            .filter_map(|(id, page)| browser.begin(&id, page).map(|epoch| (id, page, epoch)))
+            .collect::<Vec<_>>();
         drop(browser);
         self.browsing_controls();
-        if !requests.is_empty() { self.status("Loading independent provider pages… Older pages are fetched again; each source keeps one bounded page."); }
-        for (provider,page,epoch) in requests {
-            let context=self.clone();
-            let query=query.clone();
-            let excluded_tags=excluded_tags.clone();
-            let cancel=cancel.clone();
+        if !requests.is_empty() {
+            self.status("Loading independent provider pages… Older pages are fetched again; each source keeps one bounded page.");
+        }
+        for (provider, page, epoch) in requests {
+            let context = self.clone();
+            let query = query.clone();
+            let excluded_tags = excluded_tags.clone();
+            let cancel = cancel.clone();
             self.runtime.spawn(async move {
                 let result = async {
                     let _permit=tokio::select! { biased; _=cancel.cancelled()=>return Err("Cancelled".into()), p=context.search_slots.acquire()=>p.map_err(|e|e.to_string())? };
@@ -948,30 +1039,66 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_browse_provider(move |id, action| ctx.browse_provider(&id, &action));
     let ctx = context.clone();
     ui.on_combination(move |action| {
-        if !ctx.require_preferences() { return; }
-        let Some(ui)=ctx.ui.upgrade() else { return; };
-        let name=ui.get_combination_name().trim().to_owned();
-        let mut p=ctx.preferences.lock().unwrap();
+        if !ctx.require_preferences() {
+            return;
+        }
+        let Some(ui) = ctx.ui.upgrade() else {
+            return;
+        };
+        let name = ui.get_combination_name().trim().to_owned();
+        let mut p = ctx.preferences.lock().unwrap();
         match action.as_str() {
             "save" => {
-                let ids=ctx.providers.iter().filter(|s|s.search && !p.disabled.contains(&s.id)).map(|s|s.id.clone()).collect::<Vec<_>>();
-                if let Err(error)=storage::validate_combination(&name,&ids) { drop(p);ctx.status(error);return; }
-                if p.provider_combinations.len()>=32 && !p.provider_combinations.contains_key(&name) { drop(p);ctx.status("Save at most 32 provider combinations.");return; }
-                p.provider_combinations.insert(name.clone(),ids);
+                let ids = ctx
+                    .providers
+                    .iter()
+                    .filter(|s| s.search && !p.disabled.contains(&s.id))
+                    .map(|s| s.id.clone())
+                    .collect::<Vec<_>>();
+                if let Err(error) = storage::validate_combination(&name, &ids) {
+                    drop(p);
+                    ctx.status(error);
+                    return;
+                }
+                if p.provider_combinations.len() >= 32
+                    && !p.provider_combinations.contains_key(&name)
+                {
+                    drop(p);
+                    ctx.status("Save at most 32 provider combinations.");
+                    return;
+                }
+                p.provider_combinations.insert(name.clone(), ids);
             }
             "use" => {
-                let Some(ids)=p.provider_combinations.get(&name).cloned() else {drop(p);ctx.status("Choose a saved provider combination.");return;};
-                p.disabled=ctx.providers.iter().filter(|s|s.search && !ids.contains(&s.id)).map(|s|s.id.clone()).collect();
+                let Some(ids) = p.provider_combinations.get(&name).cloned() else {
+                    drop(p);
+                    ctx.status("Choose a saved provider combination.");
+                    return;
+                };
+                p.disabled = ctx
+                    .providers
+                    .iter()
+                    .filter(|s| s.search && !ids.contains(&s.id))
+                    .map(|s| s.id.clone())
+                    .collect();
             }
-            "delete" => { p.provider_combinations.remove(&name); }
+            "delete" => {
+                p.provider_combinations.remove(&name);
+            }
             _ => return,
         }
-        let names=p.provider_combinations.keys().map(|s|s.clone().into()).collect::<Vec<_>>();
+        let names = p
+            .provider_combinations
+            .keys()
+            .map(|s| s.clone().into())
+            .collect::<Vec<_>>();
         drop(p);
         ui.set_combination_names(ModelRc::new(VecModel::from(names)));
         ctx.persist_preferences();
         ctx.provider_cards();
-        ctx.status(format!("Provider combination {name}: {action}. Changes apply to the next submitted search."));
+        ctx.status(format!(
+            "Provider combination {name}: {action}. Changes apply to the next submitted search."
+        ));
     });
     let ctx = context.clone();
     ui.on_view(move |index| ctx.view(index.max(0) as usize));
@@ -1535,11 +1662,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let live_timer = slint::Timer::default();
     let presentation_timer = slint::Timer::default();
     let browsing_timer = slint::Timer::default();
-    if std::env::args().any(|a|a=="--browsing-smoke") {
-        let ctx=context.clone();
-        let started=std::time::Instant::now();
-        let phase=std::cell::Cell::new(0u8);
-        let scrolls=std::cell::Cell::new(0u32);
+    if std::env::args().any(|a| a == "--browsing-smoke") {
+        let ctx = context.clone();
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        let scrolls = std::cell::Cell::new(0u32);
         browsing_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move || {
             let Some(ui)=ctx.ui.upgrade() else {return;};
             assert!(started.elapsed()<Duration::from_secs(30),"Browsing fixture phase {}: {}",phase.get(),ui.get_status());
@@ -2100,7 +2227,12 @@ fn parse_accent(value: &str) -> Option<slint::Color> {
     ))
 }
 fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
-    ui.set_combination_names(ModelRc::new(VecModel::from(p.provider_combinations.keys().map(|s|s.clone().into()).collect::<Vec<_>>())));
+    ui.set_combination_names(ModelRc::new(VecModel::from(
+        p.provider_combinations
+            .keys()
+            .map(|s| s.clone().into())
+            .collect::<Vec<_>>(),
+    )));
     crate::filter_controls::apply(ui, &p.filters);
     ui.set_private_mode(p.private);
     ui.set_performance_mode(p.performance);

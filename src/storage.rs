@@ -65,7 +65,9 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
-        if self.provider_combinations.len() > 32 { return Err("Save at most 32 provider combinations".into()); }
+        if self.provider_combinations.len() > 32 {
+            return Err("Save at most 32 provider combinations".into());
+        }
         for (name, ids) in &self.provider_combinations {
             validate_combination(name, ids)?;
         }
@@ -118,13 +120,21 @@ impl Preferences {
 
 pub fn validate_combination(name: &str, ids: &[String]) -> Result<(), String> {
     let registry = yasomi_engine::providers::registry();
-    if name.trim() != name || name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) || ids.is_empty() || ids.len() > registry.len() {
+    if name.trim() != name
+        || name.is_empty()
+        || name.len() > 64
+        || name.chars().any(char::is_control)
+        || ids.is_empty()
+        || ids.len() > registry.len()
+    {
         return Err("Use a name of 1–64 bytes and at least one usable native provider".into());
     }
     let mut seen = std::collections::HashSet::new();
     for id in ids {
         if !seen.insert(id) || !registry.iter().any(|p| p.id == id && p.capabilities.search) {
-            return Err("Provider combinations may contain only unique usable native providers".into());
+            return Err(
+                "Provider combinations may contain only unique usable native providers".into(),
+            );
         }
     }
     Ok(())
@@ -587,14 +597,24 @@ mod tests {
     #[test]
     fn provider_combinations_are_bounded_validated_and_roundtrip_with_preferences() {
         let mut p = super::Preferences::default();
-        p.provider_combinations.insert("Archives".into(), vec!["nasa".into(),"openverse".into()]);
+        p.provider_combinations
+            .insert("Archives".into(), vec!["nasa".into(), "openverse".into()]);
         p.validate().unwrap();
-        let restored: super::Preferences=serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
-        assert_eq!(restored.provider_combinations,p.provider_combinations);
-        for (name,ids) in [("",vec!["nasa".into()]),("Bad",vec!["pinterest".into()]),("Duplicate",vec!["nasa".into(),"nasa".into()]),("Empty",vec![])] {
-            assert!(super::validate_combination(name,&ids).is_err());
+        let restored: super::Preferences =
+            serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(restored.provider_combinations, p.provider_combinations);
+        for (name, ids) in [
+            ("", vec!["nasa".into()]),
+            ("Bad", vec!["pinterest".into()]),
+            ("Duplicate", vec!["nasa".into(), "nasa".into()]),
+            ("Empty", vec![]),
+        ] {
+            assert!(super::validate_combination(name, &ids).is_err());
         }
-        for n in 0..33 {p.provider_combinations.insert(format!("Set {n}"),vec!["nasa".into()]);}
+        for n in 0..33 {
+            p.provider_combinations
+                .insert(format!("Set {n}"), vec!["nasa".into()]);
+        }
         assert!(p.validate().is_err());
     }
     use super::*;

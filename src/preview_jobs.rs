@@ -16,7 +16,12 @@ impl Jobs {
     pub fn retain(&mut self, visible: &HashSet<String>) {
         let before = self.active.len();
         self.active.retain(|key, ticket| {
-            if visible.contains(key) { true } else { ticket.cancel.cancel(); false }
+            if visible.contains(key) {
+                true
+            } else {
+                ticket.cancel.cancel();
+                false
+            }
         });
         self.cancelled += before - self.active.len();
     }
@@ -24,17 +29,29 @@ impl Jobs {
         self.retain(&HashSet::new());
     }
     pub fn request(&mut self, key: &str) -> Option<Ticket> {
-        if self.active.contains_key(key) { return None; }
+        if self.active.contains_key(key) {
+            return None;
+        }
         self.epoch += 1;
-        let ticket = Ticket { epoch: self.epoch, cancel: CancellationToken::new() };
+        let ticket = Ticket {
+            epoch: self.epoch,
+            cancel: CancellationToken::new(),
+        };
         self.active.insert(key.to_owned(), ticket.clone());
         Some(ticket)
     }
     // Completed and failed jobs remain suppressed until they leave the viewport.
     pub fn publish(&self, key: &str, ticket: &Ticket, publish: impl FnOnce()) -> bool {
-        if self.active.get(key).is_some_and(|current| current.epoch == ticket.epoch && !current.cancel.is_cancelled()) {
-            publish(); true
-        } else { false }
+        if self
+            .active
+            .get(key)
+            .is_some_and(|current| current.epoch == ticket.epoch && !current.cancel.is_cancelled())
+        {
+            publish();
+            true
+        } else {
+            false
+        }
     }
 }
 #[cfg(test)]
