@@ -13,6 +13,7 @@ use yasomi_engine::CancellationToken;
 
 #[derive(Clone)]
 struct Job {
+    id: usize,
     media: Media,
     token: CancellationToken,
     state: String,
@@ -21,6 +22,7 @@ struct Job {
 }
 pub struct Queue {
     jobs: Mutex<Vec<Job>>,
+    next_id: std::sync::atomic::AtomicUsize,
     slots: OnceLock<Arc<tokio::sync::Semaphore>>,
     ui: slint::Weak<AppWindow>,
 }
@@ -43,6 +45,7 @@ impl Queue {
     pub fn new(ui: slint::Weak<AppWindow>) -> Arc<Self> {
         Arc::new(Self {
             jobs: Mutex::default(),
+            next_id: std::sync::atomic::AtomicUsize::new(0),
             slots: OnceLock::new(),
             ui,
         })
@@ -53,9 +56,8 @@ impl Queue {
             .lock()
             .unwrap()
             .iter()
-            .enumerate()
-            .map(|(index, j)| DownloadCard {
-                index: index as i32,
+            .map(|j| DownloadCard {
+                index: j.id as i32,
                 title: j.media.title.clone().into(),
                 detail: format!("{} · {} KiB", j.state, j.received / 1024).into(),
                 progress: if j.state.starts_with("Saved:") {
@@ -85,8 +87,14 @@ impl Queue {
         }
         let index = {
             let mut jobs = self.jobs.lock().unwrap();
-            let index = jobs.len();
+            if !admit(&mut jobs) {
+                drop(jobs);
+                let _ = self.ui.upgrade_in_event_loop(|ui| ui.set_status("Download queue is full (32 pending transfers). Finish or cancel a transfer first.".into()));
+                return;
+            }
+            let Ok(index) = self.next_id.fetch_update(std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst,|id| (id < i32::MAX as usize).then_some(id+1)) else { return; };
             jobs.push(Job {
+                id: index,
                 media,
                 token: CancellationToken::new(),
                 state: "Queued".into(),
@@ -98,7 +106,7 @@ impl Queue {
         self.start(index, preferences, runtime);
     }
     pub fn cancel(&self, index: usize) {
-        if let Some(job) = self.jobs.lock().unwrap().get(index) {
+        if let Some(job) = self.jobs.lock().unwrap().iter().find(|j|j.id==index) {
             job.token.cancel();
         }
     }
@@ -110,7 +118,8 @@ impl Queue {
     ) {
         {
             let mut jobs = self.jobs.lock().unwrap();
-            let Some(job) = jobs.get_mut(index) else {
+            if jobs.iter().filter(|j| active(j)).count() >= 32 { return; }
+            let Some(job) = jobs.iter_mut().find(|j|j.id==index) else {
                 return;
             };
             if matches!(job.state.as_str(), "Queued" | "Downloading")
@@ -142,16 +151,15 @@ impl Queue {
             })
             .clone();
         runtime.spawn(async move {
-            let job = queue.jobs.lock().unwrap()[index].clone();
+            let Some(job) = queue.jobs.lock().unwrap().iter().find(|j|j.id==index).cloned() else { return; };
             let permit =
                 tokio::select! { _=job.token.cancelled()=>None,p=slots.acquire_owned()=>p.ok() };
             let result = if let Some(_permit) = permit {
-                queue.jobs.lock().unwrap()[index].state = "Downloading".into();
+                if let Some(job) = queue.jobs.lock().unwrap().iter_mut().find(|j|j.id==index) {job.state = "Downloading".into();}
                 queue.refresh();
                 stream_download(&job.media, &preferences, &job.token, |received, total| {
                     let mut jobs = queue.jobs.lock().unwrap();
-                    jobs[index].received = received;
-                    jobs[index].total = total;
+                    if let Some(job)=jobs.iter_mut().find(|j|j.id==index) {job.received = received;job.total = total;}
                     drop(jobs);
                     queue.refresh();
                 })
@@ -160,13 +168,49 @@ impl Queue {
                 Err("Cancelled".into())
             };
             let message = match result {
-                Ok(path) => format!("Saved: {}", path.display()),
+                Ok(receipt) => receipt.message(),
                 Err(_) if job.token.is_cancelled() => "Cancelled".into(),
                 Err(e) => format!("Failed: {e}"),
             };
-            queue.jobs.lock().unwrap()[index].state = message;
+            if let Some(job)=queue.jobs.lock().unwrap().iter_mut().find(|j|j.id==index) {job.state = message;}
             queue.refresh();
         });
+    }
+}
+
+fn active(job: &Job) -> bool { matches!(job.state.as_str(), "Queued" | "Downloading") }
+fn admit(jobs: &mut Vec<Job>) -> bool {
+    if jobs.iter().filter(|j|active(j)).count() >= 32 {return false;}
+    while jobs.len() >= 128 {
+        let Some(oldest)=jobs.iter().position(|j|!active(j)) else {return false;};
+        jobs.remove(oldest);
+    }
+    true
+}
+
+struct Receipt { path: PathBuf, history_warning: Option<String> }
+impl Receipt {
+    fn message(&self) -> String {
+        format!("Saved: {}{}",self.path.display(),self.history_warning.as_ref().map(|error|format!(" · History recording failed: {error}")).unwrap_or_default())
+    }
+}
+fn committed_receipt(path: PathBuf, record: impl FnOnce(&Path) -> Result<(),String>) -> Receipt {
+    let history_warning=record(&path).err();
+    Receipt {path,history_warning}
+}
+fn publish_completed(temporary: &Path, directory: &Path, name: &str, extension: &str, cancel: &CancellationToken) -> Result<PathBuf,String> {
+    let mut candidate=directory.join(name);
+    let mut suffix=1u32;
+    loop {
+        if cancel.is_cancelled() {return Err("Cancelled".into());}
+        match std::fs::hard_link(temporary,&candidate) {
+            Ok(())=>return Ok(candidate),
+            Err(error) if error.kind()==std::io::ErrorKind::AlreadyExists=>{
+                candidate=directory.join(format!("{}-{suffix}.{extension}",name.trim_end_matches(&format!(".{extension}"))));
+                suffix+=1;if suffix>10000 {return Err("Too many duplicate filenames".into());}
+            }
+            Err(error)=>return Err(error.to_string()),
+        }
     }
 }
 
@@ -198,7 +242,7 @@ async fn stream_download(
     p: &Preferences,
     cancel: &CancellationToken,
     progress: impl Fn(u64, Option<u64>),
-) -> Result<PathBuf, String> {
+) -> Result<Receipt, String> {
     if !download_permitted(media) {
         return Err("The provider and license do not permit this download".into());
     }
@@ -251,12 +295,16 @@ async fn stream_download(
         if !matches!(format,image::ImageFormat::Png|image::ImageFormat::Jpeg|image::ImageFormat::Gif|image::ImageFormat::WebP){return Err("Unsupported raster image format".into());}
         let extension=format.extensions_str().first().ok_or("No file extension")?;let name=filename(media,&p.filename_template,extension)?;
         file.sync_all().await.map_err(|e|e.to_string())?;drop(file);
-        // Hard links atomically publish a complete file and fail if a destination exists.
-        let mut candidate=directory.join(&name);let mut suffix=1u32;
-        loop{match tokio::fs::hard_link(&temporary,&candidate).await{Ok(())=>break,Err(e)if e.kind()==std::io::ErrorKind::AlreadyExists=>{candidate=directory.join(format!("{}-{suffix}.{extension}",name.trim_end_matches(&format!(".{extension}"))));suffix+=1;if suffix>10000{return Err("Too many duplicate filenames".into());}},Err(e)=>return Err(e.to_string())}}
+        // Check cancellation inside the blocking publication worker, immediately
+        // before each atomic no-overwrite link, including after collision retries.
+        let part=temporary.clone();let destination=directory.clone();let extension=extension.to_owned();let token=cancel.clone();
+        let candidate=tokio::task::spawn_blocking(move||publish_completed(&part,&destination,&name,&extension,&token)).await.map_err(|e|e.to_string())??;
         progress(received,total);
-        let path=candidate.clone();let source=media.source_url.clone();tokio::task::spawn_blocking(move||storage::record_download(&path.to_string_lossy(),&source)).await.map_err(|e|e.to_string())??;
-        Ok(candidate)
+        let path=candidate.clone();let source=media.source_url.clone();
+        match tokio::task::spawn_blocking(move||committed_receipt(path,|path|storage::record_download(&path.to_string_lossy(),&source))).await {
+            Ok(receipt)=>Ok(receipt),
+            Err(error)=>Ok(Receipt {path:candidate,history_warning:Some(error.to_string())}),
+        }
     }.await;
     let _ = tokio::fs::remove_file(temporary).await;
     result
@@ -291,6 +339,57 @@ fn destination_base(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn temporary_directory(label: &str) -> PathBuf {
+        let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path=std::env::temp_dir().join(format!("yasomi-{label}-{}-{nonce}",std::process::id()));
+        std::fs::create_dir(&path).unwrap();path
+    }
+    #[test]
+    fn cancellation_after_sync_cannot_publish_and_existing_destination_is_untouched() {
+        let directory=temporary_directory("cancel-publication");
+        let part=directory.join(".part");
+        std::fs::write(&part,b"complete validated image").unwrap();
+        std::fs::File::open(&part).unwrap().sync_all().unwrap();
+        std::fs::write(directory.join("image.png"),b"existing user image").unwrap();
+        let cancel=CancellationToken::new();cancel.cancel();
+        assert!(publish_completed(&part,&directory,"image.png","png",&cancel).is_err());
+        assert_eq!(std::fs::read(directory.join("image.png")).unwrap(),b"existing user image");
+        assert!(!directory.join("image-1.png").exists());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn history_failure_after_commit_keeps_saved_receipt_and_never_overwrites() {
+        let directory=temporary_directory("history-receipt");
+        let part=directory.join(".part");
+        std::fs::write(&part,b"complete image").unwrap();
+        std::fs::write(directory.join("image.png"),b"prior user image").unwrap();
+        let path=publish_completed(&part,&directory,"image.png","png",&CancellationToken::new()).unwrap();
+        assert_eq!(path,directory.join("image-1.png"));
+        let receipt=committed_receipt(path.clone(),|committed| {
+            assert!(committed.exists(),"history recorder ran before atomic publication");
+            Err("forced read-only history database".into())
+        });
+        assert!(receipt.message().starts_with("Saved:"));
+        assert!(receipt.message().contains("History recording failed"));
+        assert_eq!(std::fs::read(path).unwrap(),b"complete image");
+        assert_eq!(std::fs::read(directory.join("image.png")).unwrap(),b"prior user image");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn bounded_queue_pruning_keeps_active_identity_and_rejects_pending_overflow() {
+        let mut jobs=(0..128).map(|id|Job {id,media:Media::default(),token:CancellationToken::new(),state:if id==1 {"Downloading".into()} else {"Saved: old receipt".into()},received:0,total:None}).collect::<Vec<_>>();
+        let active_token=jobs[1].token.clone();
+        assert!(admit(&mut jobs));
+        assert_eq!(jobs.len(),127);
+        assert_eq!(jobs[0].id,1);
+        jobs.iter().find(|j|j.id==1).unwrap().token.cancel();
+        assert!(active_token.is_cancelled());
+        assert!(jobs.iter().all(|j|j.id!=0));
+        for job in jobs.iter_mut().take(32) {job.state="Queued".into();}
+        let before=jobs.iter().map(|j|j.id).collect::<Vec<_>>();
+        assert!(!admit(&mut jobs));
+        assert_eq!(jobs.iter().map(|j|j.id).collect::<Vec<_>>(),before);
+    }
     #[test]
     fn custom_download_locations_do_not_require_xdg_and_fallback_stays_in_user_home() {
         assert_eq!(
