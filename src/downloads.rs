@@ -94,8 +94,11 @@ impl Queue {
             }
             // Allocation is serialized by the jobs lock.
             let index = self.next_id.load(std::sync::atomic::Ordering::Relaxed);
-            if index >= i32::MAX as usize { return; }
-            self.next_id.store(index + 1, std::sync::atomic::Ordering::Relaxed);
+            if index >= i32::MAX as usize {
+                return;
+            }
+            self.next_id
+                .store(index + 1, std::sync::atomic::Ordering::Relaxed);
             jobs.push(Job {
                 id: index,
                 media,
