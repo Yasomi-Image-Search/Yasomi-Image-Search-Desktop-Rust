@@ -196,30 +196,55 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS collection_covers(collection TEXT PRIMARY KEY, key TEXT NOT NULL, FOREIGN KEY(collection,key) REFERENCES collection_items(collection,key) ON UPDATE CASCADE ON DELETE CASCADE); PRAGMA user_version=2; COMMIT;")
 }
 
-pub struct CollectionCardData {pub name:String,pub count:usize,pub cover:Option<Media>}
-pub fn collection_page(page:usize) -> Result<(Vec<CollectionCardData>,bool),String> {
-    collection_page_from(&connection()?,page)
+pub struct CollectionCardData {
+    pub name: String,
+    pub count: usize,
+    pub cover: Option<Media>,
 }
-fn collection_page_from(db:&Connection,page:usize) -> Result<(Vec<CollectionCardData>,bool),String> {
-    let offset=page.checked_mul(12).and_then(|n|i64::try_from(n).ok()).ok_or("Collection page is too large")?;
-    let mut statement=db.prepare("SELECT name FROM collections ORDER BY name LIMIT 13 OFFSET ?1").map_err(|e|e.to_string())?;
-    let mut names=statement.query_map([offset],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    let more=names.len()>12;names.truncate(12);
+pub fn collection_page(page: usize) -> Result<(Vec<CollectionCardData>, bool), String> {
+    collection_page_from(&connection()?, page)
+}
+fn collection_page_from(
+    db: &Connection,
+    page: usize,
+) -> Result<(Vec<CollectionCardData>, bool), String> {
+    let offset = page
+        .checked_mul(12)
+        .and_then(|n| i64::try_from(n).ok())
+        .ok_or("Collection page is too large")?;
+    let mut statement = db
+        .prepare("SELECT name FROM collections ORDER BY name LIMIT 13 OFFSET ?1")
+        .map_err(|e| e.to_string())?;
+    let mut names = statement
+        .query_map([offset], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let more = names.len() > 12;
+    names.truncate(12);
     use rusqlite::OptionalExtension;
-    let mut cards=Vec::new();
+    let mut cards = Vec::new();
     for name in names {
-        let count=db.query_row("SELECT count(*) FROM collection_items WHERE collection=?1",[&name],|r|r.get::<_,usize>(0)).map_err(|e|e.to_string())?;
+        let count = db
+            .query_row(
+                "SELECT count(*) FROM collection_items WHERE collection=?1",
+                [&name],
+                |r| r.get::<_, usize>(0),
+            )
+            .map_err(|e| e.to_string())?;
         let cover=db.query_row("SELECT i.media FROM collection_items i LEFT JOIN collection_covers c ON c.collection=i.collection AND c.key=i.key WHERE i.collection=?1 ORDER BY c.key IS NULL,i.key LIMIT 1",[&name],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?.map(|raw|serde_json::from_str::<Media>(&raw).map_err(|e|e.to_string())).transpose()?;
-        cards.push(CollectionCardData {name,count,cover});
+        cards.push(CollectionCardData { name, count, cover });
     }
-    Ok((cards,more))
+    Ok((cards, more))
 }
-pub fn set_collection_cover(name:&str,key:&str) -> Result<(),String> {
-    set_cover_in(&connection()?,name,key)
+pub fn set_collection_cover(name: &str, key: &str) -> Result<(), String> {
+    set_cover_in(&connection()?, name, key)
 }
-fn set_cover_in(db:&Connection,name:&str,key:&str) -> Result<(),String> {
+fn set_cover_in(db: &Connection, name: &str, key: &str) -> Result<(), String> {
     let changed=db.execute("INSERT INTO collection_covers(collection,key) SELECT collection,key FROM collection_items WHERE collection=?1 AND key=?2 ON CONFLICT(collection) DO UPDATE SET key=excluded.key",params![name,key]).map_err(|e|e.to_string())?;
-    if changed==0 {return Err("Add this image to the collection before selecting it as its cover".into());}
+    if changed == 0 {
+        return Err("Add this image to the collection before selecting it as its cover".into());
+    }
     Ok(())
 }
 
@@ -443,7 +468,7 @@ struct Backup {
 struct CollectionBackup {
     name: String,
     items: Vec<Media>,
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cover_key: Option<String>,
 }
 
@@ -494,8 +519,19 @@ fn export_from(db: &Connection) -> Result<String, String> {
                 serde_json::from_str(&s.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
             })
             .collect::<Result<Vec<Media>, String>>()?;
-        let cover_key=db.query_row("SELECT key FROM collection_covers WHERE collection=?1",[&name],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;
-        collections.push(CollectionBackup { name, items, cover_key });
+        let cover_key = db
+            .query_row(
+                "SELECT key FROM collection_covers WHERE collection=?1",
+                [&name],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        collections.push(CollectionBackup {
+            name,
+            items,
+            cover_key,
+        });
     }
     let raw = serde_json::to_string_pretty(&Backup {
         format_version: 2,
@@ -512,7 +548,7 @@ fn validate_backup(raw: &str) -> Result<Backup, String> {
         return Err("Backup exceeds the 5 MiB metadata limit".into());
     }
     let backup: Backup = serde_json::from_str(raw).map_err(|_| "Invalid Yasomi metadata backup")?;
-    if !matches!(backup.format_version,1|2)
+    if !matches!(backup.format_version, 1 | 2)
         || backup.collections.len() > 500
         || backup.favorites.len()
             + backup
@@ -530,7 +566,13 @@ fn validate_backup(raw: &str) -> Result<Backup, String> {
         if collection.name.trim().is_empty() || collection.name.len() > 120 {
             return Err("Invalid collection name in backup".into());
         }
-        if collection.cover_key.as_ref().is_some_and(|key|!collection.items.iter().any(|m|m.key()==*key)) {return Err("Collection cover must reference an included public media record".into());}
+        if collection
+            .cover_key
+            .as_ref()
+            .is_some_and(|key| !collection.items.iter().any(|m| m.key() == *key))
+        {
+            return Err("Collection cover must reference an included public media record".into());
+        }
     }
     for media in backup
         .favorites
@@ -604,8 +646,12 @@ fn restore_into(db: &mut Connection, raw: &str) -> Result<Preferences, String> {
             )
             .map_err(|e| e.to_string())?;
         }
-        if let Some(key)=collection.cover_key {
-            tx.execute("INSERT OR IGNORE INTO collection_covers(collection,key) VALUES(?1,?2)",params![collection.name,key]).map_err(|e|e.to_string())?;
+        if let Some(key) = collection.cover_key {
+            tx.execute(
+                "INSERT OR IGNORE INTO collection_covers(collection,key) VALUES(?1,?2)",
+                params![collection.name, key],
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
     tx.execute(
@@ -634,38 +680,109 @@ fn metadata_permitted(provider: &str) -> bool {
 mod tests {
     #[test]
     fn covers_follow_membership_rename_and_typed_backup_without_overwriting_existing_cover() {
-        let mut db=Connection::open_in_memory().unwrap();migrate(&db).unwrap();
-        db.execute("INSERT INTO collections(name) VALUES('Gallery')",[]).unwrap();
-        for id in ["one","two"] {
-            let media=Media {provider:"met".into(),id:id.into(),source_url:format!("https://www.metmuseum.org/art/collection/search/{id}"),..Default::default()};
-            db.execute("INSERT INTO collection_items(collection,key,media) VALUES('Gallery',?1,?2)",params![media.key(),serde_json::to_string(&media).unwrap()]).unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        db.execute("INSERT INTO collections(name) VALUES('Gallery')", [])
+            .unwrap();
+        for id in ["one", "two"] {
+            let media = Media {
+                provider: "met".into(),
+                id: id.into(),
+                source_url: format!("https://www.metmuseum.org/art/collection/search/{id}"),
+                ..Default::default()
+            };
+            db.execute(
+                "INSERT INTO collection_items(collection,key,media) VALUES('Gallery',?1,?2)",
+                params![media.key(), serde_json::to_string(&media).unwrap()],
+            )
+            .unwrap();
         }
-        assert!(set_cover_in(&db,"Gallery","met:not-a-member").is_err());
-        set_cover_in(&db,"Gallery","met:two").unwrap();
-        assert_eq!(collection_page_from(&db,0).unwrap().0[0].cover.as_ref().unwrap().id,"two");
-        db.execute("UPDATE collections SET name='Renamed' WHERE name='Gallery'",[]).unwrap();
-        assert_eq!(db.query_row("SELECT collection FROM collection_covers",[],|r|r.get::<_,String>(0)).unwrap(),"Renamed");
-        let backup=export_from(&db).unwrap();
-        let parsed=validate_backup(&backup).unwrap();assert_eq!(parsed.format_version,2);assert_eq!(parsed.collections[0].cover_key.as_deref(),Some("met:two"));
-        let mut restored=Connection::open_in_memory().unwrap();migrate(&restored).unwrap();restore_into(&mut restored,&backup).unwrap();
-        assert_eq!(collection_page_from(&restored,0).unwrap().0[0].cover.as_ref().unwrap().id,"two");
-        set_cover_in(&restored,"Renamed","met:one").unwrap();restore_into(&mut restored,&backup).unwrap();
-        assert_eq!(collection_page_from(&restored,0).unwrap().0[0].cover.as_ref().unwrap().id,"one");
-        let mut invalid:serde_json::Value=serde_json::from_str(&backup).unwrap();invalid["collections"][0]["cover_key"]="met:missing".into();
+        assert!(set_cover_in(&db, "Gallery", "met:not-a-member").is_err());
+        set_cover_in(&db, "Gallery", "met:two").unwrap();
+        assert_eq!(
+            collection_page_from(&db, 0).unwrap().0[0]
+                .cover
+                .as_ref()
+                .unwrap()
+                .id,
+            "two"
+        );
+        db.execute(
+            "UPDATE collections SET name='Renamed' WHERE name='Gallery'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            db.query_row("SELECT collection FROM collection_covers", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "Renamed"
+        );
+        let backup = export_from(&db).unwrap();
+        let parsed = validate_backup(&backup).unwrap();
+        assert_eq!(parsed.format_version, 2);
+        assert_eq!(parsed.collections[0].cover_key.as_deref(), Some("met:two"));
+        let mut restored = Connection::open_in_memory().unwrap();
+        migrate(&restored).unwrap();
+        restore_into(&mut restored, &backup).unwrap();
+        assert_eq!(
+            collection_page_from(&restored, 0).unwrap().0[0]
+                .cover
+                .as_ref()
+                .unwrap()
+                .id,
+            "two"
+        );
+        set_cover_in(&restored, "Renamed", "met:one").unwrap();
+        restore_into(&mut restored, &backup).unwrap();
+        assert_eq!(
+            collection_page_from(&restored, 0).unwrap().0[0]
+                .cover
+                .as_ref()
+                .unwrap()
+                .id,
+            "one"
+        );
+        let mut invalid: serde_json::Value = serde_json::from_str(&backup).unwrap();
+        invalid["collections"][0]["cover_key"] = "met:missing".into();
         assert!(validate_backup(&invalid.to_string()).is_err());
-        let mut legacy:serde_json::Value=serde_json::from_str(&backup).unwrap();legacy["format_version"]=1.into();legacy["collections"][0].as_object_mut().unwrap().remove("cover_key");
+        let mut legacy: serde_json::Value = serde_json::from_str(&backup).unwrap();
+        legacy["format_version"] = 1.into();
+        legacy["collections"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("cover_key");
         assert!(validate_backup(&legacy.to_string()).is_ok());
     }
     #[test]
     fn schema_one_upgrade_preserves_items_and_cover_pages_are_bounded() {
-        let db=Connection::open_in_memory().unwrap();migrate(&db).unwrap();
+        let db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
         db.execute_batch("DROP TABLE collection_covers; PRAGMA user_version=1; INSERT INTO favorites(key,media) VALUES('sentinel','{}');").unwrap();
         migrate(&db).unwrap();
-        assert_eq!(db.pragma_query_value(None,"user_version",|r|r.get::<_,u32>(0)).unwrap(),2);
-        assert_eq!(db.query_row("SELECT count(*) FROM favorites",[],|r|r.get::<_,u32>(0)).unwrap(),1);
-        for n in 0..14 {db.execute("INSERT INTO collections(name) VALUES(?1)",[format!("Gallery {n:02}")]).unwrap();}
-        let (first,more)=collection_page_from(&db,0).unwrap();assert_eq!(first.len(),12);assert!(more);
-        let (last,more)=collection_page_from(&db,1).unwrap();assert_eq!(last.len(),2);assert!(!more);
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM favorites", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        for n in 0..14 {
+            db.execute(
+                "INSERT INTO collections(name) VALUES(?1)",
+                [format!("Gallery {n:02}")],
+            )
+            .unwrap();
+        }
+        let (first, more) = collection_page_from(&db, 0).unwrap();
+        assert_eq!(first.len(), 12);
+        assert!(more);
+        let (last, more) = collection_page_from(&db, 1).unwrap();
+        assert_eq!(last.len(), 2);
+        assert!(!more);
     }
     #[test]
     fn provider_combinations_are_bounded_validated_and_roundtrip_with_preferences() {

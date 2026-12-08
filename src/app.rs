@@ -1692,21 +1692,45 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Err(error) => ctx.status(error),
             });
     });
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_turn_collection_page(move |direction| {
-        if !ctx.require_preferences() {return;}
-        if let Some(ui)=ctx.ui.upgrade() {refresh_collection_cards(&ctx,ui.get_collection_page().saturating_add(direction).max(0) as usize);}
+        if !ctx.require_preferences() {
+            return;
+        }
+        if let Some(ui) = ctx.ui.upgrade() {
+            refresh_collection_cards(
+                &ctx,
+                ui.get_collection_page().saturating_add(direction).max(0) as usize,
+            );
+        }
     });
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_set_collection_cover(move || {
-        if !ctx.require_preferences() {return;}
-        let Some(ui)=ctx.ui.upgrade() else {return;};
-        let name=ui.get_collection_name().to_string();
-        let Some(media)=ctx.media.lock().unwrap().get(*ctx.viewer.lock().unwrap()).cloned() else {return;};
-        let worker=ctx.clone();
-        ctx.runtime.spawn_blocking(move||match storage::set_collection_cover(&name,&media.key()) {
-            Ok(())=>{worker.status(format!("Collection cover set: {name}"));refresh_collection_cards(&worker,0);}
-            Err(error)=>worker.status(error),
+        if !ctx.require_preferences() {
+            return;
+        }
+        let Some(ui) = ctx.ui.upgrade() else {
+            return;
+        };
+        let name = ui.get_collection_name().to_string();
+        let Some(media) = ctx
+            .media
+            .lock()
+            .unwrap()
+            .get(*ctx.viewer.lock().unwrap())
+            .cloned()
+        else {
+            return;
+        };
+        let worker = ctx.clone();
+        ctx.runtime.spawn_blocking(move || {
+            match storage::set_collection_cover(&name, &media.key()) {
+                Ok(()) => {
+                    worker.status(format!("Collection cover set: {name}"));
+                    refresh_collection_cards(&worker, 0);
+                }
+                Err(error) => worker.status(error),
+            }
         });
     });
     let ctx = context.clone();
@@ -2517,7 +2541,9 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
 }
 
 fn refresh_summary(context: &Context, downloads: bool) {
-    if !downloads {refresh_collection_cards(context,0);}
+    if !downloads {
+        refresh_collection_cards(context, 0);
+    }
     let ctx = context.clone();
     context
         .runtime
@@ -2531,12 +2557,18 @@ fn refresh_summary(context: &Context, downloads: bool) {
         });
 }
 
-fn refresh_collection_cards(context:&Context,page:usize) {
-    if !context.startup.is_ready() {return;}
-    let revision=context.collection_revision.fetch_add(1,Ordering::SeqCst)+1;
-    let cancel=context.cancellation.lock().unwrap().child_token();
-    {let mut previous=context.collection_cancellation.lock().unwrap();previous.cancel();*previous=cancel.clone();}
-    let ctx=context.clone();
+fn refresh_collection_cards(context: &Context, page: usize) {
+    if !context.startup.is_ready() {
+        return;
+    }
+    let revision = context.collection_revision.fetch_add(1, Ordering::SeqCst) + 1;
+    let cancel = context.cancellation.lock().unwrap().child_token();
+    {
+        let mut previous = context.collection_cancellation.lock().unwrap();
+        previous.cancel();
+        *previous = cancel.clone();
+    }
+    let ctx = context.clone();
     context.runtime.spawn(async move {
         let data=tokio::task::spawn_blocking(move||storage::collection_page(page)).await;
         let Ok(Ok((cards,more)))=data else {ctx.status("Could not load collection covers. Existing data was preserved.");return;};
