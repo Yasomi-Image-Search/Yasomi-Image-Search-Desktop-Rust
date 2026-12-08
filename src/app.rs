@@ -81,20 +81,50 @@ impl Thumbnail {
 
 impl Context {
     fn suggest_history(&self) {
-        let revision=self.suggestion_revision.fetch_add(1,Ordering::SeqCst)+1;
-        let Some(ui)=self.ui.upgrade() else {return;};
+        let revision = self.suggestion_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let Some(ui) = self.ui.upgrade() else {
+            return;
+        };
         ui.set_search_suggestions(ModelRc::default());
-        let query=ui.get_query().to_string();
-        if !self.startup.is_ready() || ui.get_private_mode() || self.preferences.lock().unwrap().private || !matches!(ui.get_page(),1|7) || (ui.get_page()==7 && !ui.get_search_enabled()) || query.trim().len()<2 || query.len()>512 {return;}
-        let ctx=self.clone();
+        let query = ui.get_query().to_string();
+        if !self.startup.is_ready()
+            || ui.get_private_mode()
+            || self.preferences.lock().unwrap().private
+            || !matches!(ui.get_page(), 1 | 7)
+            || (ui.get_page() == 7 && !ui.get_search_enabled())
+            || query.trim().len() < 2
+            || query.len() > 512
+        {
+            return;
+        }
+        let ctx = self.clone();
         self.runtime.spawn(async move {
             tokio::time::sleep(Duration::from_millis(180)).await;
-            if ctx.suggestion_revision.load(Ordering::SeqCst)!=revision {return;}
-            let prefix=query.clone();
-            let Ok(Ok(items))=tokio::task::spawn_blocking(move||storage::search_history(&prefix)).await else {return;};
-            let _=ctx.ui.clone().upgrade_in_event_loop(move |ui| {
-                if ctx.suggestion_revision.load(Ordering::SeqCst)==revision && ctx.startup.is_ready() && !ui.get_private_mode() && !ctx.preferences.lock().unwrap().private && ui.get_query().as_str()==query.as_str() && matches!(ui.get_page(),1|7) && (ui.get_page()!=7 || ui.get_search_enabled()) {
-                    ui.set_search_suggestions(ModelRc::new(VecModel::from(items.into_iter().take(6).map(Into::into).collect::<Vec<_>>())));
+            if ctx.suggestion_revision.load(Ordering::SeqCst) != revision {
+                return;
+            }
+            let prefix = query.clone();
+            let Ok(Ok(items)) =
+                tokio::task::spawn_blocking(move || storage::search_history(&prefix)).await
+            else {
+                return;
+            };
+            let _ = ctx.ui.clone().upgrade_in_event_loop(move |ui| {
+                if ctx.suggestion_revision.load(Ordering::SeqCst) == revision
+                    && ctx.startup.is_ready()
+                    && !ui.get_private_mode()
+                    && !ctx.preferences.lock().unwrap().private
+                    && ui.get_query().as_str() == query.as_str()
+                    && matches!(ui.get_page(), 1 | 7)
+                    && (ui.get_page() != 7 || ui.get_search_enabled())
+                {
+                    ui.set_search_suggestions(ModelRc::new(VecModel::from(
+                        items
+                            .into_iter()
+                            .take(6)
+                            .map(Into::into)
+                            .collect::<Vec<_>>(),
+                    )));
                 }
             });
         });
@@ -558,8 +588,10 @@ impl Context {
             self.request_pages(pages);
             return;
         }
-        self.suggestion_revision.fetch_add(1,Ordering::SeqCst);
-        if let Some(ui)=self.ui.upgrade() {ui.set_search_suggestions(ModelRc::default());}
+        self.suggestion_revision.fetch_add(1, Ordering::SeqCst);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_search_suggestions(ModelRc::default());
+        }
         if query.trim().is_empty() {
             self.status("Enter a search term to begin.");
             return;
@@ -701,7 +733,7 @@ impl Context {
         };
         *self.viewer.lock().unwrap() = index;
         *self.viewer_post.lock().unwrap() = 0;
-        let post_urls=crate::post_images::urls(&media);
+        let post_urls = crate::post_images::urls(&media);
         *self.playback.lock().unwrap() = None;
         let group = self
             .result_groups
@@ -731,7 +763,9 @@ impl Context {
                     .join("\n\n")
             })
             .unwrap_or_default();
-        let large_url = if std::env::args().any(|a| matches!(a.as_str(),"--presentation-smoke"|"--library-smoke")) {
+        let large_url = if std::env::args()
+            .any(|a| matches!(a.as_str(), "--presentation-smoke" | "--library-smoke"))
+        {
             None
         } else {
             post_urls.first().cloned()
@@ -776,24 +810,42 @@ impl Context {
             );
             ui.set_show_viewer(true);
         });
-        if let Some(url) = large_url { self.load_viewer_image(index,url); }
+        if let Some(url) = large_url {
+            self.load_viewer_image(index, url);
+        }
     }
-    fn next_post_image(&self, direction:i32) {
-        let index=*self.viewer.lock().unwrap();
-        let Some(media)=self.media.lock().unwrap().get(index).cloned() else {return;};
-        let urls=crate::post_images::urls(&media);
-        if urls.len()<2 {return;}
-        let position=(*self.viewer_post.lock().unwrap() as i32+direction).rem_euclid(urls.len() as i32) as usize;
-        *self.viewer_post.lock().unwrap()=position;
-        *self.playback.lock().unwrap()=None;
-        if let Some(ui)=self.ui.upgrade() {ui.set_post_image_index(position as i32);ui.set_animation_available(false);}
-        self.load_viewer_image(index,urls[position].clone());
+    fn next_post_image(&self, direction: i32) {
+        let index = *self.viewer.lock().unwrap();
+        let Some(media) = self.media.lock().unwrap().get(index).cloned() else {
+            return;
+        };
+        let urls = crate::post_images::urls(&media);
+        if urls.len() < 2 {
+            return;
+        }
+        let position = (*self.viewer_post.lock().unwrap() as i32 + direction)
+            .rem_euclid(urls.len() as i32) as usize;
+        *self.viewer_post.lock().unwrap() = position;
+        *self.playback.lock().unwrap() = None;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_post_image_index(position as i32);
+            ui.set_animation_available(false);
+        }
+        self.load_viewer_image(index, urls[position].clone());
     }
-    fn load_viewer_image(&self, index:usize, url:String) {
-        let revision=self.viewer_revision.fetch_add(1,Ordering::SeqCst)+1;
-        let cancel=self.cancellation.lock().unwrap().child_token();
-        {let mut previous=self.viewer_cancellation.lock().unwrap();previous.cancel();*previous=cancel.clone();}
-        if std::env::args().any(|a| matches!(a.as_str(),"--presentation-smoke"|"--library-smoke")) {return;}
+    fn load_viewer_image(&self, index: usize, url: String) {
+        let revision = self.viewer_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = self.cancellation.lock().unwrap().child_token();
+        {
+            let mut previous = self.viewer_cancellation.lock().unwrap();
+            previous.cancel();
+            *previous = cancel.clone();
+        }
+        if std::env::args()
+            .any(|a| matches!(a.as_str(), "--presentation-smoke" | "--library-smoke"))
+        {
+            return;
+        }
         {
             let context = self.clone();
             let generation = self.generation.load(Ordering::SeqCst);
@@ -1075,26 +1127,30 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    let ctx=context.clone();
-    ui.on_suggest_history(move ||ctx.suggest_history());
-    let ctx=context.clone();
+    let ctx = context.clone();
+    ui.on_suggest_history(move || ctx.suggest_history());
+    let ctx = context.clone();
     ui.on_select_suggestion(move |query| {
-        if !ctx.require_preferences() {return;}
-        if let Some(ui)=ctx.ui.upgrade() {
-            if ui.get_private_mode() || ctx.preferences.lock().unwrap().private {return;}
+        if !ctx.require_preferences() {
+            return;
+        }
+        if let Some(ui) = ctx.ui.upgrade() {
+            if ui.get_private_mode() || ctx.preferences.lock().unwrap().private {
+                return;
+            }
             ui.set_query(query);
-            ctx.suggestion_revision.fetch_add(1,Ordering::SeqCst);
+            ctx.suggestion_revision.fetch_add(1, Ordering::SeqCst);
             ui.set_search_suggestions(ModelRc::default());
         }
     });
-    let ctx=context.clone();
-    ui.on_next_post_image(move |direction|ctx.next_post_image(direction));
-    let ctx=context.clone();
+    let ctx = context.clone();
+    ui.on_next_post_image(move |direction| ctx.next_post_image(direction));
+    let ctx = context.clone();
     ui.on_viewer_visibility_changed(move || {
-        if ctx.ui.upgrade().is_some_and(|ui|!ui.get_show_viewer()) {
-            ctx.viewer_revision.fetch_add(1,Ordering::SeqCst);
+        if ctx.ui.upgrade().is_some_and(|ui| !ui.get_show_viewer()) {
+            ctx.viewer_revision.fetch_add(1, Ordering::SeqCst);
             ctx.viewer_cancellation.lock().unwrap().cancel();
-            *ctx.playback.lock().unwrap()=None;
+            *ctx.playback.lock().unwrap() = None;
         }
     });
     let ctx = context.clone();
@@ -1554,7 +1610,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let media = ctx.media.lock().unwrap().get(selected).cloned();
             if let Some(media) = media {
                 let value = if image_url {
-                    crate::post_images::urls(&media).get(*ctx.viewer_post.lock().unwrap()).cloned()
+                    crate::post_images::urls(&media)
+                        .get(*ctx.viewer_post.lock().unwrap())
+                        .cloned()
                 } else {
                     Some(media.source_url)
                 };
@@ -1595,16 +1653,22 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_clear_history(move || {
-        if !ctx.require_preferences() {return;}
-        ctx.suggestion_revision.fetch_add(1,Ordering::SeqCst);
-        if let Some(ui)=ctx.ui.upgrade() {ui.set_search_suggestions(ModelRc::default());}
+        if !ctx.require_preferences() {
+            return;
+        }
+        ctx.suggestion_revision.fetch_add(1, Ordering::SeqCst);
+        if let Some(ui) = ctx.ui.upgrade() {
+            ui.set_search_suggestions(ModelRc::default());
+        }
         let ctx = ctx.clone();
         ctx.clone()
             .runtime
             .spawn_blocking(move || match storage::history(None) {
                 Ok(()) => {
-                    ctx.suggestion_revision.fetch_add(1,Ordering::SeqCst);
-                    let _=ctx.ui.upgrade_in_event_loop(|ui|ui.set_search_suggestions(ModelRc::default()));
+                    ctx.suggestion_revision.fetch_add(1, Ordering::SeqCst);
+                    let _ = ctx
+                        .ui
+                        .upgrade_in_event_loop(|ui| ui.set_search_suggestions(ModelRc::default()));
                     ctx.status("Search history cleared.");
                     refresh_history(&ctx, String::new());
                 }
@@ -1744,11 +1808,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let presentation_timer = slint::Timer::default();
     let browsing_timer = slint::Timer::default();
     let library_timer = slint::Timer::default();
-    if std::env::args().any(|a|a=="--library-smoke") {
-        let ctx=context.clone();
-        let started=std::time::Instant::now();
-        let phase=std::cell::Cell::new(0u8);
-        let changed_at=std::cell::Cell::new(None::<std::time::Instant>);
+    if std::env::args().any(|a| a == "--library-smoke") {
+        let ctx = context.clone();
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        let changed_at = std::cell::Cell::new(None::<std::time::Instant>);
         library_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move || {
             let Some(ui)=ctx.ui.upgrade() else {return;};
             assert!(started.elapsed()<Duration::from_secs(20),"Library fixture phase {}: {}",phase.get(),ui.get_status());
@@ -2423,7 +2487,12 @@ fn download(context: &Context) {
     let Some(mut media) = context.media.lock().unwrap().get(index).cloned() else {
         return;
     };
-    if let Some(url)=crate::post_images::urls(&media).get(*context.viewer_post.lock().unwrap()).cloned() {media.original_url=Some(url);}
+    if let Some(url) = crate::post_images::urls(&media)
+        .get(*context.viewer_post.lock().unwrap())
+        .cloned()
+    {
+        media.original_url = Some(url);
+    }
     if !media.download_allowed || media.original_url.is_none() {
         context.status("This image has no permitted downloadable original.");
         return;
