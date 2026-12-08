@@ -714,15 +714,24 @@ mod tests {
         let mut db = Connection::open_in_memory().unwrap();
         migrate(&db).unwrap();
         for n in 0..500 {
-            db.execute("INSERT INTO collections(name) VALUES(?1)", [format!("Gallery {n}")]).unwrap();
+            db.execute(
+                "INSERT INTO collections(name) VALUES(?1)",
+                [format!("Gallery {n}")],
+            )
+            .unwrap();
         }
         let before = export_from(&db).unwrap();
         let extra = serde_json::to_string(&Backup {
             format_version: 2,
             preferences: Preferences::default(),
             favorites: vec![],
-            collections: vec![CollectionBackup { name: "Rejected extra".into(), items: vec![], cover_key: None }],
-        }).unwrap();
+            collections: vec![CollectionBackup {
+                name: "Rejected extra".into(),
+                items: vec![],
+                cover_key: None,
+            }],
+        })
+        .unwrap();
         validate_backup(&extra).unwrap();
         assert!(restore_into(&mut db, &extra).is_err());
         assert_eq!(export_from(&db).unwrap(), before);
