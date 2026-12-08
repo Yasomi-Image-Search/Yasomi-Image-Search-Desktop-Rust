@@ -1829,35 +1829,40 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 1 if ui.get_search_suggestions().row_count()==1=>{
                     assert_eq!(ui.get_search_suggestions().row_data(0).unwrap(),"moon");
                     ui.set_private_mode(true);
-                    assert_eq!(ui.get_search_suggestions().row_count(),0);
                     ui.invoke_select_suggestion("blocked private suggestion".into());
                     assert_eq!(ui.get_query(),"mo");
+                    phase.set(2);
+                }
+                2 if ui.get_search_suggestions().row_count()==0=>{
+                    assert!(ui.get_private_mode());
                     ui.set_private_mode(false);
                     ui.set_query("no matching local query".into());
-                    changed_at.set(Some(std::time::Instant::now()));phase.set(2);
+                    changed_at.set(Some(std::time::Instant::now()));phase.set(3);
                 }
-                2 if changed_at.get().is_some_and(|t|t.elapsed()>Duration::from_millis(400))=>{
+                3 if changed_at.get().is_some_and(|t|t.elapsed()>Duration::from_millis(400))=>{
                     assert_eq!(ui.get_search_suggestions().row_count(),0,"stale history result leaked into edited query");
-                    ui.set_query("mo".into());phase.set(3);
+                    ui.set_query("mo".into());phase.set(4);
                 }
-                3 if ui.get_search_suggestions().row_count()==1=>{
+                4 if ui.get_search_suggestions().row_count()==1=>{
                     ui.invoke_select_suggestion("moon".into());
                     assert_eq!(ui.get_query(),"moon");assert_eq!(ui.get_search_suggestions().row_count(),0);
                     assert!(ctx.current_query.lock().unwrap().is_empty(),"filling a suggestion executed a search");
                     let mut media=Media {provider:"met".into(),id:"fixture".into(),title:"Synthetic Met multi-image metadata fixture".into(),source_url:"https://www.metmuseum.org/art/collection/search/123".into(),original_url:Some("https://images.metmuseum.org/main.jpg".into()),download_allowed:true,license:Some("CC0-1.0".into()),..Default::default()};
                     media.extra.insert("metadata".into(),serde_json::json!({"additional_images":["https://images.metmuseum.org/second.jpg","https://images.metmuseum.org/third.jpg"]}));
-                    *ctx.media.lock().unwrap()=vec![media];ctx.view(0);phase.set(4);
+                    *ctx.media.lock().unwrap()=vec![media];ctx.view(0);phase.set(5);
                 }
-                4 if ui.get_show_viewer()=>{
+                5 if ui.get_show_viewer()=>{
                     assert_eq!(ui.get_post_image_count(),3);
                     ui.invoke_next_post_image(1);assert_eq!(ui.get_post_image_index(),1);
                     ui.invoke_next_post_image(-1);assert_eq!(ui.get_post_image_index(),0);
                     ui.invoke_next_post_image(-1);assert_eq!(ui.get_post_image_index(),2);
-                    phase.set(5);
+                    phase.set(6);
                 }
-                5=>{
+                6=>{
                     if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).expect("library fixture snapshot");}
-                    ui.set_show_viewer(false);
+                    ui.set_show_viewer(false);phase.set(7);
+                }
+                7=>{
                     assert!(ctx.viewer_cancellation.lock().unwrap().is_cancelled());
                     let _=ui.hide();let _=slint::quit_event_loop();
                 }
