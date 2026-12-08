@@ -233,7 +233,10 @@ struct Receipt {
 impl Receipt {
     fn message(&self) -> String {
         match &self.history_warning {
-            Some(error) => format!("Saved: History recording failed ({error}); file preserved: {}", self.path.display()),
+            Some(error) => format!(
+                "Saved: History recording failed ({error}); file preserved: {}",
+                self.path.display()
+            ),
             None => format!("Saved: {}", self.path.display()),
         }
     }
@@ -403,11 +406,13 @@ mod tests {
     #[test]
     fn concurrency_limits_one_through_four_use_the_same_bounded_pool() {
         for limit in 1..=4u32 {
-            let slots=Arc::new(tokio::sync::Semaphore::new(12));
-            let permits=(0..limit).map(|_|slots.clone().try_acquire_many_owned(12/limit).unwrap()).collect::<Vec<_>>();
-            assert!(slots.clone().try_acquire_many_owned(12/limit).is_err());
+            let slots = Arc::new(tokio::sync::Semaphore::new(12));
+            let permits = (0..limit)
+                .map(|_| slots.clone().try_acquire_many_owned(12 / limit).unwrap())
+                .collect::<Vec<_>>();
+            assert!(slots.clone().try_acquire_many_owned(12 / limit).is_err());
             drop(permits);
-            assert_eq!(slots.available_permits(),12);
+            assert_eq!(slots.available_permits(), 12);
         }
     }
     fn temporary_directory(label: &str) -> PathBuf {
@@ -425,7 +430,12 @@ mod tests {
         let directory = temporary_directory("cancel-publication");
         let part = directory.join(".part");
         std::fs::write(&part, b"complete validated image").unwrap();
-        std::fs::OpenOptions::new().write(true).open(&part).unwrap().sync_all().unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&part)
+            .unwrap()
+            .sync_all()
+            .unwrap();
         std::fs::write(directory.join("image.png"), b"existing user image").unwrap();
         let cancel = CancellationToken::new();
         cancel.cancel();
