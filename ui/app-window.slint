@@ -165,6 +165,8 @@ export component AppWindow inherits Window {
     callback reset-settings;
     callback copy-source;
     callback copy-image-url;
+    callback copy-image;
+    in-out property <bool> copy-image-allowed:false;
     callback toggle-fullscreen;
     callback cancel-download(int);
     callback retry-download(int);
@@ -558,6 +560,7 @@ export component AppWindow inherits Window {
                 Action { label: "Source ↗"; activated => { root.open-source(); } }
                 Action { label: "Copy source"; activated => { root.copy-source(); } }
                 Action { label: "Copy image URL"; activated => { root.copy-image-url(); } }
+                Action {label:"Copy image";enabled:root.copy-image-allowed;activated=>{root.copy-image();}}
                 Action { label: "Download ↓"; activated => { root.download(); } }
                 if animation-available : Action { label: root.animation-playing ? "Pause" : "Play"; activated => { root.animation-playing = !root.animation-playing; } }
             }

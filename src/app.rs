@@ -32,6 +32,8 @@ struct Context {
     suggestion_revision: Arc<AtomicU64>,
     collection_revision: Arc<AtomicU64>,
     collection_cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
+    clipboard: Arc<crate::clipboard::Service>,
+    clipboard_slots: Arc<tokio::sync::Semaphore>,
     image_slots: Arc<tokio::sync::Semaphore>,
     engine: yasomi_engine::Engine,
     cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
@@ -82,6 +84,29 @@ impl Thumbnail {
 }
 
 impl Context {
+    fn copy_image(&self) {
+        if !self.require_preferences() {return;}
+        let index=*self.viewer.lock().unwrap();
+        let Some(media)=self.media.lock().unwrap().get(index).cloned() else {return;};
+        if !crate::downloads::download_permitted(&media) {self.status("This provider and license do not permit copying image bytes.");return;}
+        let Some(url)=crate::post_images::urls(&media).get(*self.viewer_post.lock().unwrap()).cloned() else {return;};
+        let Ok(permit)=self.clipboard_slots.clone().try_acquire_owned() else {self.status("An image copy is already in progress.");return;};
+        let ctx=self.clone();let cancel=self.viewer_cancellation.lock().unwrap().clone();
+        self.runtime.spawn(async move {
+            let _permit=permit;
+            let result=async {
+                let (width,height,pixels)=if std::env::args().any(|a|a=="--library-smoke") {
+                    (2,2,vec![255u8;16])
+                } else {
+                    let bytes=fetch_bounded(&url,32*1024*1024,&cancel).await?;
+                    tokio::task::spawn_blocking(move||decode_scaled(&bytes,2400,2400)).await.map_err(|e|e.to_string())??
+                };
+                if cancel.is_cancelled() {return Err("Image copy cancelled".into());}
+                ctx.clipboard.image(width as usize,height as usize,pixels).await
+            }.await;
+            match result {Ok(())=>ctx.status("Image copied to clipboard (static, maximum 2400 pixels per side)."),Err(error)=>ctx.status(format!("Clipboard unavailable: {error}"))}
+        });
+    }
     fn suggest_history(&self) {
         let revision = self.suggestion_revision.fetch_add(1, Ordering::SeqCst) + 1;
         let Some(ui) = self.ui.upgrade() else {
@@ -778,6 +803,7 @@ impl Context {
             ui.set_animation_playing(true);
             ui.set_post_image_count(post_urls.len() as i32);
             ui.set_post_image_index(0);
+            ui.set_copy_image_allowed(crate::downloads::download_permitted(&media) && !post_urls.is_empty());
             ui.set_viewer_group_count(group.as_ref().map(|g| g.sources.len() as i32).unwrap_or(1));
             ui.set_viewer_group_label(
                 if group.as_ref().is_some_and(|g| g.visually_similar) {
@@ -961,6 +987,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         suggestion_revision: Arc::default(),
         collection_revision: Arc::default(),
         collection_cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
+        clipboard: crate::clipboard::Service::new(),
+        clipboard_slots: Arc::new(tokio::sync::Semaphore::new(1)),
         image_slots: Arc::new(tokio::sync::Semaphore::new(4)),
         engine: yasomi_engine::Engine::new()?,
         cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
@@ -1353,6 +1381,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_download(move || download(&ctx));
+    let ctx=context.clone();
+    ui.on_copy_image(move ||ctx.copy_image());
     let ctx = context.clone();
     ui.on_save_settings(move || {
         if !ctx.require_preferences() {
@@ -1622,8 +1652,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 if let Some(value) = value {
                     let ctx = ctx.clone();
-                    ctx.clone().runtime.spawn_blocking(move || {
-                        let result = arboard::Clipboard::new().and_then(|mut c| c.set_text(value));
+                    ctx.clone().runtime.spawn(async move {
+                        let result = ctx.clipboard.text(value).await;
                         match result {
                             Ok(()) => ctx.status("Link copied to clipboard"),
                             Err(e) => ctx.status(format!("Clipboard unavailable: {e}")),
@@ -1901,6 +1931,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     ui.invoke_next_post_image(1);assert_eq!(ui.get_post_image_index(),1);
                     ui.invoke_next_post_image(-1);assert_eq!(ui.get_post_image_index(),0);
                     ui.invoke_next_post_image(-1);assert_eq!(ui.get_post_image_index(),2);
+                    ui.invoke_copy_image();phase.set(14);
+                }
+                14 if ui.get_status().starts_with("Image copied to clipboard")=>{
+                    let worker=ctx.clone();phase.set(15);
+                    ctx.runtime.spawn_blocking(move|| {
+                        let image=arboard::Clipboard::new().unwrap().get_image().unwrap();
+                        assert_eq!((image.width,image.height),(2,2));
+                        assert_eq!(image.bytes.as_ref(),&[255u8;16]);
+                        worker.status("Own clipboard image round-trip verified.");
+                    });
+                }
+                15 if ui.get_status().starts_with("Own clipboard image round-trip verified")=>{
                     phase.set(6);
                 }
                 6=>{
@@ -2412,6 +2454,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(browsing_timer);
     drop(library_timer);
     drop(animation_timer);
+    context.clipboard.shutdown();
     let args: Vec<_> = std::env::args().collect();
     if let Some(pair) = args.windows(2).find(|p| p[0] == "--metrics") {
         let path = std::path::Path::new(&pair[1]);

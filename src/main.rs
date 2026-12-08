@@ -7,6 +7,7 @@ mod accounts;
 mod animation;
 mod app;
 mod browsing;
+mod clipboard;
 mod colors;
 mod downloads;
 mod filter_controls;

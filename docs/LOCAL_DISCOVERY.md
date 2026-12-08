@@ -1,5 +1,22 @@
 # Local suggestions and post images
 
+## Permitted image clipboard
+
+Copy image is enabled only for the same reviewed provider/reusable-license policy
+as permitted downloads. It copies decoded static RGBA pixels for the selected
+post image, at most 2400 pixels per side, after the normal 32 MiB transfer and
+64 MiB decoder limits. It does not copy prohibited provider content or represent
+animated playback as an animated clipboard payload. Closing/changing the viewer
+cancels a pending copy. Only one image-copy decode may run at a time.
+
+A bounded, dedicated clipboard worker serializes text/image writes and retains
+the OS owner for the application lifetime; immediately dropping the owner can
+lose Linux clipboard data. The owner is explicitly released at shutdown. X11
+and Windows are exercised with an independent reader of this app's synthetic
+2×2 image in the hosted library fixture. Wayland support requires compositor
+data-control support; unavailable/occupied clipboards show a visible error, and
+no Wayland clipboard success is inferred from the X11 test.
+
 ## Collection covers
 
 Collections show bounded pages of twelve cards with creator/license details and
