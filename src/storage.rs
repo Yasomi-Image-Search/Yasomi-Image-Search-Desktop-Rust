@@ -238,8 +238,11 @@ fn collection_page_from(
     Ok((cards, more))
 }
 pub fn set_collection_cover(name: &str, key: &str) -> Result<(), String> {
-    let mut db=connection()?;let tx=db.transaction().map_err(|e|e.to_string())?;
-    set_cover_in(&tx,name,key)?;export_from(&tx)?;tx.commit().map_err(|e|e.to_string())
+    let mut db = connection()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    set_cover_in(&tx, name, key)?;
+    export_from(&tx)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 fn set_cover_in(db: &Connection, name: &str, key: &str) -> Result<(), String> {
     let changed=db.execute("INSERT INTO collection_covers(collection,key) SELECT collection,key FROM collection_items WHERE collection=?1 AND key=?2 ON CONFLICT(collection) DO UPDATE SET key=excluded.key",params![name,key]).map_err(|e|e.to_string())?;
@@ -253,8 +256,11 @@ pub fn add_to_collection(name: &str, media: &Media) -> Result<(), String> {
     if !metadata_permitted(&media.provider) {
         return Err("This provider prohibits local media persistence".into());
     }
-    let mut db=connection()?;let tx=db.transaction().map_err(|e|e.to_string())?;
-    insert_media(&tx,Some(name),media)?;export_from(&tx)?;tx.commit().map_err(|e|e.to_string())
+    let mut db = connection()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    insert_media(&tx, Some(name), media)?;
+    export_from(&tx)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn collection_media(name: &str) -> Result<Vec<Media>, String> {
@@ -274,7 +280,8 @@ pub fn rename_collection(old: &str, new: &str) -> Result<(), String> {
     if new.trim().is_empty() || new.len() > 120 {
         return Err("Use a collection name between 1 and 120 bytes".into());
     }
-    let mut db=connection()?;let tx=db.transaction().map_err(|e|e.to_string())?;
+    let mut db = connection()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
     let count = tx
         .execute(
             "UPDATE collections SET name=?2 WHERE name=?1",
@@ -284,7 +291,8 @@ pub fn rename_collection(old: &str, new: &str) -> Result<(), String> {
     if count == 0 {
         return Err("Collection not found".into());
     }
-    export_from(&tx)?;tx.commit().map_err(|e|e.to_string())
+    export_from(&tx)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn local_summary(downloads: bool) -> Result<String, String> {
@@ -327,16 +335,19 @@ pub fn favorites(filter: &str) -> Result<Vec<Media>, String> {
 }
 
 pub fn toggle_favorite(media: &Media) -> Result<bool, String> {
-    let mut db=connection()?;let tx=db.transaction().map_err(|e|e.to_string())?;
+    let mut db = connection()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
     if tx
         .execute("DELETE FROM favorites WHERE key=?1", [media.key()])
         .map_err(|e| e.to_string())?
         > 0
     {
-        tx.commit().map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
         return Ok(false);
     }
-    insert_media(&tx,None,media)?;export_from(&tx)?;tx.commit().map_err(|e|e.to_string())?;
+    insert_media(&tx, None, media)?;
+    export_from(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -363,13 +374,15 @@ pub fn preferences() -> Result<Preferences, String> {
 
 pub fn save_preferences(preferences: &Preferences) -> Result<(), String> {
     preferences.validate()?;
-    let mut db=connection()?;let tx=db.transaction().map_err(|e|e.to_string())?;
+    let mut db = connection()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
     tx.execute(
         "INSERT OR REPLACE INTO preferences(key,value) VALUES('client',?1)",
         [serde_json::to_string(preferences).map_err(|e| e.to_string())?],
     )
     .map_err(|e| e.to_string())?;
-    export_from(&tx)?;tx.commit().map_err(|e|e.to_string())
+    export_from(&tx)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn history(query: Option<&str>) -> Result<(), String> {
@@ -396,11 +409,12 @@ pub fn create_collection(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 120 {
         return Err("Use a collection name between 1 and 120 bytes".into());
     }
-    let mut db=connection()?;let tx=db.transaction().map_err(|e|e.to_string())?;
-    tx
-        .execute("INSERT INTO collections(name) VALUES(?1)", [name])
+    let mut db = connection()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    tx.execute("INSERT INTO collections(name) VALUES(?1)", [name])
         .map_err(|e| e.to_string())?;
-    export_from(&tx)?;tx.commit().map_err(|e|e.to_string())
+    export_from(&tx)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn record_download(path: &str, source: &str) -> Result<(), String> {
@@ -588,8 +602,11 @@ pub fn restore_backup(raw: &str) -> Result<Preferences, String> {
 }
 fn restore_into(db: &mut Connection, raw: &str) -> Result<Preferences, String> {
     let backup = validate_backup(raw)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     use rusqlite::OptionalExtension;
-    let current: Option<String> = db
+    let current: Option<String> = tx
         .query_row(
             "SELECT value FROM preferences WHERE key='client'",
             [],
@@ -603,9 +620,8 @@ fn restore_into(db: &mut Connection, raw: &str) -> Result<Preferences, String> {
         .unwrap_or_default();
     let mut preferences = backup.preferences;
     preferences.auth_service = current.auth_service;
-    let tx = db.transaction().map_err(|e| e.to_string())?;
     for media in backup.favorites {
-        insert_media(&tx,None,&media)?;
+        insert_media(&tx, None, &media)?;
     }
     for collection in backup.collections {
         tx.execute(
@@ -614,7 +630,7 @@ fn restore_into(db: &mut Connection, raw: &str) -> Result<Preferences, String> {
         )
         .map_err(|e| e.to_string())?;
         for media in collection.items {
-            insert_media(&tx,Some(&collection.name),&media)?;
+            insert_media(&tx, Some(&collection.name), &media)?;
         }
         if let Some(key) = collection.cover_key {
             tx.execute(
@@ -633,22 +649,48 @@ fn restore_into(db: &mut Connection, raw: &str) -> Result<Preferences, String> {
     tx.commit().map_err(|e| e.to_string())?;
     Ok(preferences)
 }
-fn insert_media(db:&Connection,collection:Option<&str>,media:&Media) -> Result<(),String> {
-    if !metadata_permitted(&media.provider) {return Err("This provider prohibits local media persistence".into());}
+fn insert_media(db: &Connection, collection: Option<&str>, media: &Media) -> Result<(), String> {
+    if !metadata_permitted(&media.provider) {
+        return Err("This provider prohibits local media persistence".into());
+    }
     use rusqlite::OptionalExtension;
-    let prior=if let Some(name)=collection {
-        db.query_row("SELECT media FROM collection_items WHERE collection=?1 AND key=?2",params![name,media.key()],|r|r.get::<_,String>(0))
-    } else {db.query_row("SELECT media FROM favorites WHERE key=?1",[media.key()],|r|r.get::<_,String>(0))}.optional().map_err(|e|e.to_string())?;
-    if let Some(prior)=prior {
-        let prior:Media=serde_json::from_str(&prior).map_err(|e|e.to_string())?;
-        if serde_json::to_value(prior).map_err(|e|e.to_string())? != serde_json::to_value(media).map_err(|e|e.to_string())? {
+    let prior = if let Some(name) = collection {
+        db.query_row(
+            "SELECT media FROM collection_items WHERE collection=?1 AND key=?2",
+            params![name, media.key()],
+            |r| r.get::<_, String>(0),
+        )
+    } else {
+        db.query_row(
+            "SELECT media FROM favorites WHERE key=?1",
+            [media.key()],
+            |r| r.get::<_, String>(0),
+        )
+    }
+    .optional()
+    .map_err(|e| e.to_string())?;
+    if let Some(prior) = prior {
+        let prior: Media = serde_json::from_str(&prior).map_err(|e| e.to_string())?;
+        if serde_json::to_value(prior).map_err(|e| e.to_string())?
+            != serde_json::to_value(media).map_err(|e| e.to_string())?
+        {
             return Err("Conflicting saved media metadata: existing and incoming source/attribution records differ. No library changes were committed.".into());
         }
         return Ok(());
     }
-    let raw=serde_json::to_string(media).map_err(|e|e.to_string())?;
-    if let Some(name)=collection {db.execute("INSERT INTO collection_items(collection,key,media) VALUES(?1,?2,?3)",params![name,media.key(),raw])}
-    else {db.execute("INSERT INTO favorites(key,media) VALUES(?1,?2)",params![media.key(),raw])}.map_err(|e|e.to_string())?;
+    let raw = serde_json::to_string(media).map_err(|e| e.to_string())?;
+    if let Some(name) = collection {
+        db.execute(
+            "INSERT INTO collection_items(collection,key,media) VALUES(?1,?2,?3)",
+            params![name, media.key(), raw],
+        )
+    } else {
+        db.execute(
+            "INSERT INTO favorites(key,media) VALUES(?1,?2)",
+            params![media.key(), raw],
+        )
+    }
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 pub fn search_history(query: &str) -> Result<Vec<String>, String> {
@@ -667,38 +709,117 @@ fn metadata_permitted(provider: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    fn public_media(id:&str) -> Media {
-        Media {provider:"met".into(),id:id.into(),source_url:format!("https://www.metmuseum.org/art/collection/search/{id}"),attribution:Some(format!("Original attribution for {id}")),..Default::default()}
+    #[test]
+    fn aggregate_collection_limit_rejects_an_individually_valid_extra_collection() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        for n in 0..500 {
+            db.execute("INSERT INTO collections(name) VALUES(?1)", [format!("Gallery {n}")]).unwrap();
+        }
+        let before = export_from(&db).unwrap();
+        let extra = serde_json::to_string(&Backup {
+            format_version: 2,
+            preferences: Preferences::default(),
+            favorites: vec![],
+            collections: vec![CollectionBackup { name: "Rejected extra".into(), items: vec![], cover_key: None }],
+        }).unwrap();
+        validate_backup(&extra).unwrap();
+        assert!(restore_into(&mut db, &extra).is_err());
+        assert_eq!(export_from(&db).unwrap(), before);
     }
-    fn backup_with(media:Media) -> String {
-        serde_json::to_string(&Backup {format_version:2,preferences:Preferences::default(),favorites:vec![media],collections:vec![]}).unwrap()
+    fn public_media(id: &str) -> Media {
+        Media {
+            provider: "met".into(),
+            id: id.into(),
+            source_url: format!("https://www.metmuseum.org/art/collection/search/{id}"),
+            attribution: Some(format!("Original attribution for {id}")),
+            ..Default::default()
+        }
+    }
+    fn backup_with(media: Media) -> String {
+        serde_json::to_string(&Backup {
+            format_version: 2,
+            preferences: Preferences::default(),
+            favorites: vec![media],
+            collections: vec![],
+        })
+        .unwrap()
     }
     #[test]
     fn repeated_valid_imports_cannot_exceed_aggregate_record_budget_or_break_cover_references() {
-        let mut db=Connection::open_in_memory().unwrap();migrate(&db).unwrap();
-        db.execute("INSERT INTO collections(name) VALUES('Existing')",[]).unwrap();
-        insert_media(&db,Some("Existing"),&public_media("cover")).unwrap();set_cover_in(&db,"Existing","met:cover").unwrap();
-        for n in 0..4998 {insert_media(&db,None,&public_media(&format!("seed-{n}"))).unwrap();}
-        let first=backup_with(public_media("accepted"));validate_backup(&first).unwrap();restore_into(&mut db,&first).unwrap();
-        let before=export_from(&db).unwrap();
-        let rejected=serde_json::to_string(&Backup {format_version:2,preferences:Preferences::default(),favorites:vec![public_media("over-limit")],collections:vec![CollectionBackup {name:"Must roll back".into(),items:vec![public_media("new-cover")],cover_key:Some("met:new-cover".into())}]}).unwrap();
-        validate_backup(&rejected).unwrap();assert!(restore_into(&mut db,&rejected).is_err());
-        assert_eq!(export_from(&db).unwrap(),before);
-        assert_eq!(collection_page_from(&db,0).unwrap().0[0].cover.as_ref().unwrap().id,"cover");
-        assert_eq!(db.query_row("SELECT count(*) FROM collections WHERE name='Must roll back'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        db.execute("INSERT INTO collections(name) VALUES('Existing')", [])
+            .unwrap();
+        insert_media(&db, Some("Existing"), &public_media("cover")).unwrap();
+        set_cover_in(&db, "Existing", "met:cover").unwrap();
+        for n in 0..4998 {
+            insert_media(&db, None, &public_media(&format!("seed-{n}"))).unwrap();
+        }
+        let first = backup_with(public_media("accepted"));
+        validate_backup(&first).unwrap();
+        restore_into(&mut db, &first).unwrap();
+        let before = export_from(&db).unwrap();
+        let rejected = serde_json::to_string(&Backup {
+            format_version: 2,
+            preferences: Preferences::default(),
+            favorites: vec![public_media("over-limit")],
+            collections: vec![CollectionBackup {
+                name: "Must roll back".into(),
+                items: vec![public_media("new-cover")],
+                cover_key: Some("met:new-cover".into()),
+            }],
+        })
+        .unwrap();
+        validate_backup(&rejected).unwrap();
+        assert!(restore_into(&mut db, &rejected).is_err());
+        assert_eq!(export_from(&db).unwrap(), before);
+        assert_eq!(
+            collection_page_from(&db, 0).unwrap().0[0]
+                .cover
+                .as_ref()
+                .unwrap()
+                .id,
+            "cover"
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM collections WHERE name='Must roll back'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
     }
     #[test]
     fn aggregate_byte_budget_and_conflicting_attribution_reject_atomically() {
-        let mut db=Connection::open_in_memory().unwrap();migrate(&db).unwrap();
-        let mut first=public_media("first");first.extra.insert("description".into(),"x".repeat(3*1024*1024).into());
-        let first=backup_with(first);validate_backup(&first).unwrap();restore_into(&mut db,&first).unwrap();
-        let before=export_from(&db).unwrap();
-        let mut second=public_media("second");second.extra.insert("description".into(),"y".repeat(3*1024*1024).into());
-        let second=backup_with(second);validate_backup(&second).unwrap();assert!(restore_into(&mut db,&second).is_err());
-        assert_eq!(export_from(&db).unwrap(),before);
-        let mut conflict=public_media("first");conflict.attribution=Some("Conflicting creator and rights statement".into());
-        assert!(restore_into(&mut db,&backup_with(conflict)).unwrap_err().contains("Conflicting"));
-        assert_eq!(export_from(&db).unwrap(),before);
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        let mut first = public_media("first");
+        first
+            .extra
+            .insert("description".into(), "x".repeat(3 * 1024 * 1024).into());
+        let first = backup_with(first);
+        validate_backup(&first).unwrap();
+        restore_into(&mut db, &first).unwrap();
+        let before = export_from(&db).unwrap();
+        let mut second = public_media("second");
+        second
+            .extra
+            .insert("description".into(), "y".repeat(3 * 1024 * 1024).into());
+        let second = backup_with(second);
+        validate_backup(&second).unwrap();
+        assert!(restore_into(&mut db, &second).is_err());
+        assert_eq!(export_from(&db).unwrap(), before);
+        let mut conflict = public_media("first");
+        conflict.attribution = Some("Conflicting creator and rights statement".into());
+        assert!(
+            restore_into(&mut db, &backup_with(conflict))
+                .unwrap_err()
+                .contains("Conflicting")
+        );
+        assert_eq!(export_from(&db).unwrap(), before);
     }
     #[test]
     fn covers_follow_membership_rename_and_typed_backup_without_overwriting_existing_cover() {
