@@ -6,6 +6,7 @@
 mod accounts;
 mod animation;
 mod app;
+mod browsing;
 mod colors;
 mod downloads;
 mod filter_controls;
@@ -13,6 +14,7 @@ mod fonts;
 mod layout;
 mod models;
 mod presentation;
+mod preview_jobs;
 mod startup;
 mod storage;
 mod updates;

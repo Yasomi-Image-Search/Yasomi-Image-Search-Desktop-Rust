@@ -7,6 +7,7 @@ export struct ProviderRow { cards: [ProviderCard] }
 export struct MediaRow { cards: [MediaCard] }
 export struct DownloadCard { index:int, title:string, detail:string, progress:float, active:bool, retryable:bool }
 export struct SectionHeader {title:string,px:float,py:float}
+export struct BrowseRow {id:string,detail:string,previous:bool,next:bool,retry:bool}
 export component AppWindow inherits Window {
     title: "Yasomi · Image discovery";
     icon: @image-url("../assets/logo.png");
@@ -65,6 +66,16 @@ export component AppWindow inherits Window {
     in-out property <bool> confirm-restore: false;
     in property <[string]> history-items;
     in-out property <bool> can-load-more: false;
+    in property <[BrowseRow]> browse-rows;
+    in property <[string]> browse-providers;
+    in-out property <int> browse-index:0;
+    in-out property <bool> show-source-pages:false;
+    in-out property <bool> show-search-options:false;
+    in-out property <bool> show-provider-options:false;
+    callback browse-provider(string,string);
+    in property <[string]> combination-names;
+    in-out property <string> combination-name;
+    callback combination(string);
     in-out property <string> result-ordering: "Balanced";
     in-out property <bool> show-metadata-filters: false;
     in-out property <bool> metadata-filters-active: false;
@@ -184,13 +195,13 @@ export component AppWindow inherits Window {
             }
         }
         VerticalLayout {
-            padding: 30px; spacing: 18px;
+            padding: root.page == 0 ? 30px : 20px; spacing: root.page == 0 ? 18px : 8px;
             HorizontalLayout {
                 Text { text: root.page == 0 ? "DISCOVER / SOURCES" : "YOUR SPACE / " + root.heading; color: Theme.light ? #5b21b6 : #a78bfa; font-size: 11px; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
                 Text { text: root.private-mode ? "●  Private session" : (root.safe-only ? "●  Safe search" : "○  Includes unrated media"); color: Theme.muted; font-size: 11px; }
             }
-            Text { text: root.heading; color: Theme.text; font-size: 31px; font-weight: 700; height: 45px; }
+            Text { text: root.heading; color: Theme.text; font-size: root.page == 0 ? 31px : 26px; font-weight: 700; height: root.page == 0 ? 45px : 36px; }
             if root.preferences-failed : HorizontalLayout {
                 Action {label:"Retry loading preferences";require-ready:false;activated=>{root.retry-preferences();}}
                 Action {label:"Open local data folder";require-ready:false;activated=>{root.open-data-directory();}}
@@ -212,9 +223,10 @@ export component AppWindow inherits Window {
                 LineEdit {enabled:root.preferences-ready; text <=> root.query; placeholder-text: page == 2 ? "Filter favorites…" : "Search images, artists, ideas…"; accepted => { root.search(); } }
                 Action { label: root.busy ? "Searching…" : "Search  →"; primary: true; activated => { root.search(); } }
             }
-            if page == 1 || (page == 7 && search-enabled) : CheckBox {enabled:root.preferences-ready; text: "Safe-rated images only (unrated results are hidden)"; checked <=> root.safe-only; }
+            if (page == 1 || (page == 7 && search-enabled)) && root.show-search-options : CheckBox {enabled:root.preferences-ready; text: "Safe-rated images only (unrated results are hidden)"; checked <=> root.safe-only; }
             if page == 7 && !search-enabled : Action { label: "Open official website ↗"; activated => { root.open-provider(); } }
-            if page == 7 : VerticalLayout { spacing: 6px; HorizontalLayout {
+            if page == 7 : Action {label:root.show-provider-options?"Hide source settings":"Source settings";activated=>{root.show-provider-options=!root.show-provider-options;}}
+            if page == 7 && root.show-provider-options : VerticalLayout { spacing: 6px; HorizontalLayout {
                 Action { label: root.provider-pinned ? "Unpin" : "Pin source"; activated => { root.provider-preference("pin"); } }
                 Action { label: root.provider-favorite ? "♥ Favorited" : "♡ Favorite source"; activated => { root.provider-preference("favorite"); } }
                 Action { label: root.provider-hidden ? "Show source" : "Hide source"; activated => { root.provider-preference("hide"); } }
@@ -252,17 +264,37 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if page == 1 || page == 2 || (page == 7 && search-enabled) || page == 8 : VerticalLayout {spacing: 5px;
+            if page == 1 || page == 2 || (page == 7 && search-enabled) || page == 8 : VerticalLayout {spacing: 5px;vertical-stretch:root.show-metadata-filters?1:0;
                 HorizontalLayout {
+                    Action {label:root.show-search-options?"Hide options":"Search options";activated=>{root.show-search-options=!root.show-search-options;}}
+                    if page == 1 || page == 7 : Action {label:root.show-source-pages?"Hide source pages":"Source pages / retry";activated=>{root.show-source-pages=!root.show-source-pages;}}
+                    Action {label:root.show-metadata-filters?"Close filters":(root.metadata-filters-active?"Filters · active":"Metadata filters");activated=>{root.show-metadata-filters=!root.show-metadata-filters;}}
+                }
+                if root.page == 1 && root.show-search-options : HorizontalLayout {
+                    ComboBox {enabled:root.preferences-ready;accessible-label:"Saved provider combinations";model:root.combination-names;selected(value)=>{root.combination-name=value;}}
+                    LineEdit {enabled:root.preferences-ready;text <=> root.combination-name;placeholder-text:"Combination name";accessible-label:"Provider combination name";}
+                    Action {label:"Save enabled";activated=>{root.combination("save");}}
+                    Action {label:"Use";activated=>{root.combination("use");}}
+                    Action {label:"Delete";activated=>{root.combination("delete");}}
+                }
+                if root.show-search-options : HorizontalLayout {
                     ComboBox {enabled:root.preferences-ready;model:["Balanced","Local relevance","Provider order","Newest reported day"];current-value <=> root.result-ordering; selected(value)=>{root.presentation-changed();}}
                     ComboBox {enabled:root.preferences-ready;model:["Unified","Grouped","Side by side"];current-index <=> root.result-presentation; selected(value)=>{root.presentation-changed();}}
                     CheckBox {enabled:root.preferences-ready;text:"Compare permitted thumbnails";checked <=> root.visual-matching;toggled=>{root.presentation-changed();}}
                 }
                 HorizontalLayout {
                     Text {text:root.result-summary;color:Theme.muted;font-size:11px;overflow:elide;}
-                    Action {label:root.show-metadata-filters?"Hide filters":(root.metadata-filters-active?"Metadata filters · active":"Metadata filters");min-width:160px;activated=>{root.show-metadata-filters=!root.show-metadata-filters;}}
                 }
-                if root.show-metadata-filters : ScrollView {height:180px;vertical-stretch:0;
+                if root.show-source-pages && root.browse-rows.length > 0 && !root.show-metadata-filters : VerticalLayout {
+                    HorizontalLayout {
+                        ComboBox {enabled:root.preferences-ready;accessible-label:"Provider page controls";model:root.browse-providers;current-index <=> root.browse-index;}
+                        Action {label:"Previous page";enabled:root.browse-rows[root.browse-index].previous;activated=>{root.browse-provider(root.browse-rows[root.browse-index].id,"previous");}}
+                        Action {label:"Next page";enabled:root.browse-rows[root.browse-index].next;activated=>{root.browse-provider(root.browse-rows[root.browse-index].id,"next");}}
+                        Action {label:"Retry failed page";enabled:root.browse-rows[root.browse-index].retry;activated=>{root.browse-provider(root.browse-rows[root.browse-index].id,"retry");}}
+                    }
+                    Text {text:root.browse-rows[root.browse-index].detail;color:Theme.muted;font-size:11px;overflow:elide;}
+                }
+                if root.show-metadata-filters : ScrollView {vertical-stretch:1;
                     VerticalLayout {spacing:5px;
                         Text {text:"Local filters apply to fetched records. Unknown values do not match. More provider pages can still be loaded.";color:Theme.muted;wrap:word-wrap;font-size:11px;}
                         HorizontalLayout {
@@ -290,14 +322,14 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {height:42px;content-height:40px;content-width:max(self.visible-width,(root.result-providers.length+1)*140px);
+                if root.show-search-options && !root.show-metadata-filters : ScrollView {height:42px;content-height:40px;content-width:max(self.visible-width,(root.result-providers.length+1)*140px);
                     HorizontalLayout {spacing:5px;
                         Action {label:"All sources";primary:root.result-provider-filter=="";activated=>{root.result-provider-filter="";root.presentation-changed();}}
                         for item in root.result-providers : Action {label:item.name;primary:root.result-provider-filter==item.id;activated=>{root.result-provider-filter=item.id;root.presentation-changed();}}
                     }
                 }
             }
-            if page == 1 || page == 2 || page == 7 || page == 8 : results-scroll := ScrollView {
+            if (page == 1 || page == 2 || page == 7 || page == 8) && !root.show-metadata-filters : results-scroll := ScrollView {
                 content-height: max(self.visible-height, root.grid-height * 1px);
                 content-width: max(self.visible-width,root.grid-content-width*1px);
                 changed content-x => {root.grid-left=-self.content-x/1px;root.reflow();}
@@ -335,7 +367,7 @@ export component AppWindow inherits Window {
                             media-focus := FocusScope { key-pressed(event) => { if root.preferences-ready && (event.text == "\n" || event.text == " ") { root.view(item.index); return accept; } return reject; } }
                     }
             }
-            if page == 1 || (page == 7 && search-enabled) : Action { label: "Load next page"; enabled: root.can-load-more && !root.busy; activated => { root.load-more(); } }
+            if (page == 1 || (page == 7 && search-enabled)) && !root.show-metadata-filters : Action { label: "Load next pages · one page per source"; enabled: root.can-load-more && !root.busy; activated => { root.load-more(); } }
             if page == 3 : VerticalLayout {
                 HorizontalLayout {
                     LineEdit {enabled:root.preferences-ready; text <=> root.collection-name; placeholder-text: "Collection name"; }

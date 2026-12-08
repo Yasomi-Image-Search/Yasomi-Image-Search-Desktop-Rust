@@ -163,6 +163,18 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: desktop
         run: powershell.exe -NoProfile -File tools/accessibility-smoke.ps1 -Executable target/release/yasomi-desktop.exe
+      - name: Native independent paging, retries, combinations and scrolling (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode browsing-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-browsing.png
+      - name: Native independent paging, retries, combinations and scrolling (Linux X11)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --browsing-smoke --no-system-fonts --snapshot docs/screenshots/ci-browsing.png
+      - name: Native small-window browsing at 150 percent scale (Linux X11)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software SLINT_SCALE_FACTOR=1.5 ./target/release/yasomi-desktop --browsing-smoke --no-system-fonts --snapshot docs/screenshots/ci-browsing-hidpi.png
       - name: Opt-in live native workflow (Windows)
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.live_smoke
         working-directory: desktop
@@ -190,6 +202,7 @@ jobs:
             desktop/docs/screenshots/ci-femtovg.png
             desktop/docs/screenshots/ci-live.png
             desktop/docs/screenshots/ci-startup-policy.png
+            desktop/docs/screenshots/ci-browsing*.png
             desktop/docs/screenshots/accessibility-settings.png
             desktop/docs/benchmarks/ci-*.json
             desktop/target/release/provenance.json

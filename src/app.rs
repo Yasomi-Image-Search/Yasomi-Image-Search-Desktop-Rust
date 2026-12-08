@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-const MAX_RESULTS: usize = 180;
+
 const MAX_THUMBNAIL_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -24,13 +24,15 @@ struct Context {
     selected: Arc<Mutex<String>>,
     generation: Arc<AtomicU64>,
     next_pages: Arc<Mutex<std::collections::BTreeMap<String, u32>>>,
+    browser: Arc<Mutex<crate::browsing::Browser>>,
+    search_slots: Arc<tokio::sync::Semaphore>,
     viewer: Arc<Mutex<usize>>,
     image_slots: Arc<tokio::sync::Semaphore>,
     engine: yasomi_engine::Engine,
     cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
     favorites: Arc<Mutex<std::collections::HashSet<String>>>,
     thumbnails: Arc<Mutex<std::collections::HashMap<String, Thumbnail>>>,
-    pending_thumbnails: Arc<Mutex<std::collections::HashSet<String>>>,
+    pending_thumbnails: Arc<Mutex<crate::preview_jobs::Jobs>>,
     preferences: Arc<Mutex<storage::Preferences>>,
     downloads: Arc<crate::downloads::Queue>,
     playback: Arc<Mutex<Option<crate::animation::Playback>>>,
@@ -360,7 +362,9 @@ impl Context {
                         .iter()
                         .map(|p| prepared[p.index].media.key())
                         .collect();
+                    context.pending_thumbnails.lock().unwrap().retain(&visible_keys);
                     let mut cards = Vec::with_capacity(visible.len());
+                    let mut previews = Vec::new();
                     let mut cache = context.thumbnails.lock().unwrap();
                     let retained = (preferences.media_cache_mb as usize * 1024 * 1024
                         / (360 * 420 * 4))
@@ -405,10 +409,11 @@ impl Context {
                         if !cache.contains_key(&key)
                             && let Some(url) = media.preview_url.clone()
                         {
-                            context.load_thumbnail(key, url, generation);
+                            previews.push((key, url));
                         }
                     }
                     drop(cache);
+                    for (key, url) in previews { context.load_thumbnail(key, url, generation); }
                     ui.set_media_cards(ModelRc::new(VecModel::from(cards)));
                 });
             })
@@ -417,22 +422,24 @@ impl Context {
     }
 
     fn load_thumbnail(&self, key: String, url: String, generation: u64) {
-        if !self.pending_thumbnails.lock().unwrap().insert(key.clone()) {
-            return;
-        }
+        let Some(ticket) = self.pending_thumbnails.lock().unwrap().request(&key) else { return; };
         let context = self.clone();
         self.runtime.spawn(async move {
-            let Ok(_permit) = context.image_slots.clone().acquire_owned().await else {
+            let permit = tokio::select! { biased; _ = ticket.cancel.cancelled() => return, permit = context.image_slots.clone().acquire_owned() => permit };
+            let Ok(_permit) = permit else {
                 return;
             };
             if context.generation.load(Ordering::SeqCst) != generation {
-                context.pending_thumbnails.lock().unwrap().remove(&key);
                 return;
             }
             let result = async {
+                if std::env::args().any(|a| a == "--browsing-smoke") {
+                    tokio::select! { biased; _=ticket.cancel.cancelled()=>return Err("Thumbnail cancelled".into()), _=tokio::time::sleep(Duration::from_millis(500))=>{} }
+                    return Ok((120, 100, vec![120u8; 120 * 100 * 4]));
+                }
                 let cancel = context.cancellation.lock().unwrap().clone();
                 let provider=key.split(':').next().unwrap_or("").to_owned();
-                let bytes = tokio::select!{_=cancel.cancelled()=>return Err("Thumbnail cancelled".into()),b=yasomi_engine::api::cached_media_bytes(provider,url,MAX_THUMBNAIL_BYTES)=>b?};
+                let bytes = tokio::select!{biased; _=ticket.cancel.cancelled()=>return Err("Thumbnail cancelled".into()),_=cancel.cancelled()=>return Err("Thumbnail cancelled".into()),b=yasomi_engine::api::cached_media_bytes(provider,url,MAX_THUMBNAIL_BYTES)=>b?};
                 tokio::task::spawn_blocking(move || decode_thumbnail(&bytes))
                     .await
                     .map_err(|e| e.to_string())?
@@ -440,6 +447,8 @@ impl Context {
             .await;
             // Failed thumbnails remain pending for this search to avoid a retry loop.
             if let Ok((width, height, pixels)) = result {
+                if context.generation.load(Ordering::SeqCst) != generation { return; }
+                let published = context.pending_thumbnails.lock().unwrap().publish(&key, &ticket, || {
                 {
                     let mut metrics = context.metrics.lock().unwrap();
                     if metrics.search_first_thumbnail_ms.is_none() {
@@ -455,183 +464,118 @@ impl Context {
                         pixels: Arc::new(pixels),
                     },
                 );
-                context.pending_thumbnails.lock().unwrap().remove(&key);
-                context.render(generation);
-            }
-        });
-    }
-
-    fn search(&self, query: String, append: bool, private: bool, safe_only: bool) {
-        if !self.require_preferences() {
-            return;
-        }
-        *self.current_query.lock().unwrap() = query.clone();
-        if append && self.media.lock().unwrap().len() >= MAX_RESULTS {
-            self.status("Search result limit reached. Refine the query to continue discovery.");
-            return;
-        }
-        {
-            let mut metrics = self.metrics.lock().unwrap();
-            metrics.search_started = Some(std::time::Instant::now());
-            metrics.search_first_response_ms = None;
-            metrics.search_first_thumbnail_ms = None;
-        }
-        if query.trim().is_empty() {
-            self.status("Enter a search term to begin.");
-            return;
-        }
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let cancellation = yasomi_engine::CancellationToken::new();
-        {
-            let mut active = self.cancellation.lock().unwrap();
-            active.cancel();
-            *active = cancellation.clone();
-        }
-        self.pending_thumbnails.lock().unwrap().clear();
-        if !append {
-            self.next_pages.lock().unwrap().clear();
-            self.media.lock().unwrap().clear();
-        }
-        let _ = self
-            .ui
-            .upgrade_in_event_loop(|ui| ui.set_can_load_more(false));
-        let selected = self.selected.lock().unwrap().clone();
-        let providers: Vec<String> = if selected.is_empty() {
-            self.providers
-                .iter()
-                .filter(|p| p.search && !self.preferences.lock().unwrap().disabled.contains(&p.id))
-                .map(|p| p.id.clone())
-                .collect()
-        } else {
-            vec![selected]
-        };
-        if providers.is_empty() {
-            self.status("No searchable providers are enabled.");
-            return;
-        }
-        let next_pages = self.next_pages.lock().unwrap().clone();
-        let providers: Vec<_> = providers
-            .into_iter()
-            .filter_map(|id| {
-                let page = if append {
-                    next_pages.get(&id).copied()
-                } else {
-                    Some(1)
-                };
-                page.map(|page| (id, page))
-            })
-            .collect();
-        if providers.is_empty() {
-            self.status("No more pages were supplied by these providers.");
-            return;
-        }
-        let context = self.clone();
-        let excluded_tags = self
-            .preferences
-            .lock()
-            .unwrap()
-            .blocklist
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let _ = self.ui.upgrade_in_event_loop(|ui| {
-            ui.set_busy(true);
-            ui.set_status("Searching sources independently…".into());
-        });
-        self.runtime.spawn(async move {
-            if !private {
-                let query = query.clone();
-                let _ = tokio::task::spawn_blocking(move || storage::history(Some(&query))).await;
-            }
-            let mut tasks = tokio::task::JoinSet::new();
-            let slots = Arc::new(tokio::sync::Semaphore::new(4));
-            for (provider, page) in providers {
-                let query = query.clone();
-                let excluded_tags = excluded_tags.clone();
-                let slots = slots.clone();
-                let engine = context.engine.clone();
-                let cancel = cancellation.clone();
-                tasks.spawn(async move {
-                    let _permit = slots.acquire().await.map_err(|e| e.to_string())?;
-                    let request = yasomi_engine::SearchRequest {
-                        protocol_version: 1,
-                        query,
-                        providers: vec![provider.clone()],
-                        page,
-                        safe_only,
-                        excluded_tags,
-                    };
-                    let response = engine
-                        .search(request, cancel)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let response = serde_json::from_value::<SearchResponse>(
-                        serde_json::to_value(response).map_err(|e| e.to_string())?,
-                    )
-                    .map_err(|e| e.to_string())?;
-                    Ok::<_, String>((provider, response))
                 });
+                if published { context.render(generation); }
             }
-            let mut errors = Vec::new();
-            while let Some(result) = tasks.join_next().await {
-                if context.generation.load(Ordering::SeqCst) != generation {
-                    tasks.abort_all();
-                    return;
-                }
-                match result {
-                    Ok(Ok((provider, response))) => {
-                        {
-                            let mut metrics = context.metrics.lock().unwrap();
-                            if metrics.search_first_response_ms.is_none() {
-                                metrics.search_first_response_ms =
-                                    metrics.search_started.map(|t| t.elapsed().as_millis());
-                            }
-                        }
-                        if response.errors.is_empty() {
-                            context.next_pages.lock().unwrap().remove(&provider);
-                        }
-                        context
-                            .next_pages
-                            .lock()
-                            .unwrap()
-                            .extend(response.next_pages);
-                        errors.extend(response.errors.iter().map(|e| e.to_string()));
-                        let mut media = context.media.lock().unwrap();
-                        for item in response.results {
-                            if media.len() >= MAX_RESULTS {
-                                break;
-                            }
-                            if !media.iter().any(|m| m.key() == item.key()) {
-                                media.push(item);
-                            }
-                        }
-                        drop(media);
-                        context.render(generation);
-                    }
-                    Ok(Err(error)) => errors.push(error),
-                    Err(error) => errors.push(error.to_string()),
-                }
-            }
-            let count = context.media.lock().unwrap().len();
-            let has_more = count < MAX_RESULTS && !context.next_pages.lock().unwrap().is_empty();
-            context.metrics.lock().unwrap().results = count;
-            if context.generation.load(Ordering::SeqCst) != generation {
-                return;
-            }
-            context.status(if errors.is_empty() {
-                format!("{count} images · Attribution and source links are preserved.")
-            } else {
-                format!("{count} images · {}", errors.join(" · "))
-            });
-            let _ = context.ui.upgrade_in_event_loop(move |ui| {
-                ui.set_busy(false);
-                ui.set_can_load_more(has_more);
-            });
         });
     }
 
+    fn browsing_controls(&self) {
+        let browser = self.browser.lock().unwrap();
+        let rows = browser.windows.iter().map(|(id, w)| crate::BrowseRow {
+            id: id.clone().into(),
+            detail: format!("{} · page {}{}{}", id, w.page, if w.busy { " · loading" } else { "" }, if w.error.is_empty() { String::new() } else { format!(" · {}", w.error) }).into(),
+            previous: w.page > 1 && !w.busy,
+            next: w.next.is_some() && !w.busy,
+            retry: w.failed.is_some() && !w.busy,
+        }).collect::<Vec<_>>();
+        let busy = browser.busy();
+        let failed = browser.windows.values().any(|w| !w.error.is_empty());
+        let more = browser.windows.values().any(|w| w.next.is_some() && !w.busy);
+        drop(browser);
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            ui.set_browse_providers(ModelRc::new(VecModel::from(rows.iter().map(|r|r.id.clone()).collect::<Vec<_>>())));
+            ui.set_browse_rows(ModelRc::new(VecModel::from(rows)));
+            if failed { ui.set_show_source_pages(true); }
+            ui.set_busy(busy);
+            ui.set_can_load_more(more);
+        });
+    }
+    fn search(&self, query: String, append: bool, private: bool, safe_only: bool) {
+        if !self.require_preferences() { return; }
+        if append {
+            let pages = self.browser.lock().unwrap().windows.iter().filter_map(|(id,w)| (!w.busy).then_some(w.next).flatten().map(|p|(id.clone(),p))).collect();
+            self.request_pages(pages);
+            return;
+        }
+        if query.trim().is_empty() { self.status("Enter a search term to begin."); return; }
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let cancellation = yasomi_engine::CancellationToken::new();
+        { let mut active=self.cancellation.lock().unwrap(); active.cancel(); *active=cancellation; }
+        self.pending_thumbnails.lock().unwrap().clear();
+        self.next_pages.lock().unwrap().clear();
+        self.media.lock().unwrap().clear();
+        *self.current_query.lock().unwrap() = query.clone();
+        let preferences=self.preferences.lock().unwrap().clone();
+        let selected=self.selected.lock().unwrap().clone();
+        let providers=self.providers.iter().filter(|p| p.search && (if selected.is_empty() { !preferences.disabled.contains(&p.id) } else { p.id==selected })).map(|p|(p.id.clone(),1)).collect::<Vec<_>>();
+        *self.browser.lock().unwrap()=crate::browsing::Browser::new(safe_only, preferences.blocklist.split(',').map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect());
+        { let mut metrics=self.metrics.lock().unwrap(); metrics.search_started=Some(std::time::Instant::now()); metrics.search_first_response_ms=None; metrics.search_first_thumbnail_ms=None; }
+        if !private { self.runtime.spawn_blocking(move || storage::history(Some(&query))); }
+        if providers.is_empty() { self.status("No searchable providers are enabled."); }
+        self.render(self.generation.load(Ordering::SeqCst));
+        self.request_pages(providers);
+    }
+    fn browse_provider(&self, id: &str, action: &str) {
+        if !self.require_preferences() { return; }
+        let page=self.browser.lock().unwrap().windows.get(id).and_then(|w| {
+            if w.busy { return None; }
+            match action { "previous" => (w.page>1).then(|| w.page-1), "next" => w.next, "retry"=>w.failed, _=>None }
+        });
+        if let Some(page)=page { self.request_pages(vec![(id.into(),page)]); }
+    }
+    fn request_pages(&self, pages: Vec<(String,u32)>) {
+        let generation=self.generation.load(Ordering::SeqCst);
+        let query=self.current_query.lock().unwrap().clone();
+        let cancel=self.cancellation.lock().unwrap().clone();
+        let mut browser=self.browser.lock().unwrap();
+        let safe_only=browser.safe_only;
+        let excluded_tags=browser.excluded_tags.clone();
+        let requests=pages.into_iter().filter_map(|(id,page)| browser.begin(&id,page).map(|epoch|(id,page,epoch))).collect::<Vec<_>>();
+        drop(browser);
+        self.browsing_controls();
+        if !requests.is_empty() { self.status("Loading independent provider pages… Older pages are fetched again; each source keeps one bounded page."); }
+        for (provider,page,epoch) in requests {
+            let context=self.clone();
+            let query=query.clone();
+            let excluded_tags=excluded_tags.clone();
+            let cancel=cancel.clone();
+            self.runtime.spawn(async move {
+                let result = async {
+                    let _permit=tokio::select! { biased; _=cancel.cancelled()=>return Err("Cancelled".into()), p=context.search_slots.acquire()=>p.map_err(|e|e.to_string())? };
+                    if std::env::args().any(|a|a=="--browsing-smoke") {
+                        assert_eq!(query,"committed fixture");
+                        assert!(safe_only);
+                        assert_eq!(excluded_tags,vec!["fixtureblocked"]);
+                        if provider=="artic" { tokio::time::sleep(Duration::from_millis(250)).await; }
+                        if provider=="wikimedia" && page==2 && epoch<6 { return Err("Fixture provider outage".into()); }
+                        let items=(0..60).map(|n|Media {provider:provider.clone(),id:format!("{page}-{n}"),title:format!("{provider} page {page} record {n}"),source_url:format!("https://example.org/{provider}/{page}/{n}"),preview_url:Some(format!("https://example.org/preview/{provider}/{page}/{n}")),..Default::default()}).collect();
+                        return Ok((items,Some(page+1)));
+                    }
+                    let response=context.engine.search(yasomi_engine::SearchRequest {protocol_version:1,query,providers:vec![provider.clone()],page,safe_only,excluded_tags},cancel).await.map_err(|e|e.to_string())?;
+                    let response=serde_json::from_value::<SearchResponse>(serde_json::to_value(response).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                    if !response.errors.is_empty() { return Err(response.errors.iter().map(ToString::to_string).collect::<Vec<_>>().join(" · ")); }
+                    Ok::<_,String>((response.results,response.next_pages.get(&provider).copied()))
+                }.await;
+                let _=context.ui.clone().upgrade_in_event_loop(move |ui| {
+                    if context.generation.load(Ordering::SeqCst)!=generation { return; }
+                    let mut browser=context.browser.lock().unwrap();
+                    if !browser.complete(&provider,page,epoch,result) { return; }
+                    let items=browser.items();
+                    let next=browser.windows.iter().filter_map(|(id,w)|w.next.map(|p|(id.clone(),p))).collect();
+                    drop(browser);
+                    // Page replacement invalidates raw card indices. Close the viewer first.
+                    ui.set_show_viewer(false);
+                    *context.playback.lock().unwrap()=None;
+                    *context.media.lock().unwrap()=items;
+                    *context.next_pages.lock().unwrap()=next;
+                    { let mut metrics=context.metrics.lock().unwrap(); if metrics.search_first_response_ms.is_none() {metrics.search_first_response_ms=metrics.search_started.map(|t|t.elapsed().as_millis());} metrics.results=context.media.lock().unwrap().len(); }
+                    context.browsing_controls();
+                    context.render(generation);
+                });
+            });
+        }
+    }
     fn view(&self, index: usize) {
         let Some(media) = self.media.lock().unwrap().get(index).cloned() else {
             return;
@@ -813,6 +757,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         selected: Arc::default(),
         generation: Arc::default(),
         next_pages: Arc::default(),
+        browser: Arc::default(),
+        search_slots: Arc::new(tokio::sync::Semaphore::new(4)),
         viewer: Arc::default(),
         image_slots: Arc::new(tokio::sync::Semaphore::new(4)),
         engine: yasomi_engine::Engine::new()?,
@@ -997,6 +943,35 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ui.get_safe_only(),
             );
         }
+    });
+    let ctx = context.clone();
+    ui.on_browse_provider(move |id, action| ctx.browse_provider(&id, &action));
+    let ctx = context.clone();
+    ui.on_combination(move |action| {
+        if !ctx.require_preferences() { return; }
+        let Some(ui)=ctx.ui.upgrade() else { return; };
+        let name=ui.get_combination_name().trim().to_owned();
+        let mut p=ctx.preferences.lock().unwrap();
+        match action.as_str() {
+            "save" => {
+                let ids=ctx.providers.iter().filter(|s|s.search && !p.disabled.contains(&s.id)).map(|s|s.id.clone()).collect::<Vec<_>>();
+                if let Err(error)=storage::validate_combination(&name,&ids) { drop(p);ctx.status(error);return; }
+                if p.provider_combinations.len()>=32 && !p.provider_combinations.contains_key(&name) { drop(p);ctx.status("Save at most 32 provider combinations.");return; }
+                p.provider_combinations.insert(name.clone(),ids);
+            }
+            "use" => {
+                let Some(ids)=p.provider_combinations.get(&name).cloned() else {drop(p);ctx.status("Choose a saved provider combination.");return;};
+                p.disabled=ctx.providers.iter().filter(|s|s.search && !ids.contains(&s.id)).map(|s|s.id.clone()).collect();
+            }
+            "delete" => { p.provider_combinations.remove(&name); }
+            _ => return,
+        }
+        let names=p.provider_combinations.keys().map(|s|s.clone().into()).collect::<Vec<_>>();
+        drop(p);
+        ui.set_combination_names(ModelRc::new(VecModel::from(names)));
+        ctx.persist_preferences();
+        ctx.provider_cards();
+        ctx.status(format!("Provider combination {name}: {action}. Changes apply to the next submitted search."));
     });
     let ctx = context.clone();
     ui.on_view(move |index| ctx.view(index.max(0) as usize));
@@ -1559,6 +1534,85 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let live_timer = slint::Timer::default();
     let presentation_timer = slint::Timer::default();
+    let browsing_timer = slint::Timer::default();
+    if std::env::args().any(|a|a=="--browsing-smoke") {
+        let ctx=context.clone();
+        let started=std::time::Instant::now();
+        let phase=std::cell::Cell::new(0u8);
+        let scrolls=std::cell::Cell::new(0u32);
+        browsing_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move || {
+            let Some(ui)=ctx.ui.upgrade() else {return;};
+            assert!(started.elapsed()<Duration::from_secs(30),"Browsing fixture phase {}: {}",phase.get(),ui.get_status());
+            if !ctx.startup.is_ready() {return;}
+            if phase.get()==0 {
+                ui.invoke_navigate(1);
+                let mut p=ctx.preferences.lock().unwrap();
+                p.disabled=ctx.providers.iter().filter(|s| !["openverse","wikimedia","nasa","artic"].contains(&s.id.as_str())).map(|s|s.id.clone()).collect();
+                p.blocklist="fixtureblocked".into();
+                drop(p);
+                ui.set_query("committed fixture".into());
+                ui.set_safe_only(true);
+                ui.invoke_search();
+                phase.set(1);
+            } else if phase.get()==1 && !ui.get_busy() && ctx.media.lock().unwrap().len()==240 {
+                assert_eq!(ctx.media.lock().unwrap().iter().filter(|m|m.provider=="artic").count(),60);
+                ui.set_combination_name("Fixture four".into());
+                ui.invoke_combination("save".into());
+                assert_eq!(ctx.preferences.lock().unwrap().provider_combinations["Fixture four"].len(),4);
+                ctx.preferences.lock().unwrap().disabled=ctx.providers.iter().map(|p|p.id.clone()).collect();
+                ui.invoke_combination("use".into());
+                assert_eq!(ctx.providers.iter().filter(|p|p.search && !ctx.preferences.lock().unwrap().disabled.contains(&p.id)).count(),4);
+                ui.set_query("edited without submitting".into());
+                ui.set_safe_only(false);
+                ui.set_blocklist("different criteria".into());
+                ui.invoke_save_settings();
+                ui.set_show_source_pages(true);
+                ui.invoke_browse_provider("wikimedia".into(),"next".into());
+                phase.set(2);
+            } else if phase.get()==2 && !ui.get_busy() && ctx.browser.lock().unwrap().windows["wikimedia"].failed==Some(2) {
+                let browser=ctx.browser.lock().unwrap();
+                assert_eq!(browser.windows["nasa"].requests,1);
+                assert_eq!(browser.windows["nasa"].next,Some(2));
+                assert_eq!(browser.windows["wikimedia"].page,1);
+                drop(browser);
+                assert_eq!(ctx.media.lock().unwrap().len(),240);
+                ui.invoke_browse_provider("wikimedia".into(),"retry".into());
+                phase.set(3);
+            } else if phase.get()==3 && !ui.get_busy() && ctx.browser.lock().unwrap().windows["wikimedia"].page==2 {
+                let browser=ctx.browser.lock().unwrap();
+                assert_eq!(browser.windows["wikimedia"].requests,3);
+                assert_eq!(browser.windows["nasa"].requests,1);
+                assert_eq!(browser.windows["nasa"].next,Some(2));
+                drop(browser);
+                ui.invoke_browse_provider("wikimedia".into(),"previous".into());
+                phase.set(4);
+            } else if phase.get()==4 && !ui.get_busy() && ctx.browser.lock().unwrap().windows["wikimedia"].page==1 {
+                ui.invoke_load_more();
+                phase.set(5);
+            } else if phase.get()==5 && !ui.get_busy() && ctx.browser.lock().unwrap().windows.values().all(|w|w.page==2) {
+                ui.window().set_size(slint::LogicalSize::new(900.,720.));
+                ui.set_grid_top((scrolls.get()%12) as f32 * 250.);
+                scrolls.set(scrolls.get()+1);
+                assert!(ui.get_media_cards().row_count()<60,"Viewport instantiated too many cards");
+                if scrolls.get()>=30 {
+                    assert!(ctx.pending_thumbnails.lock().unwrap().cancelled>0,"Scrolling did not cancel obsolete previews");
+                    ui.set_grid_top(0.);
+                    ui.set_show_source_pages(false);
+                    ui.set_status("Synthetic paging proof: late source retained; retry preserved peers; previous/next pages use committed criteria.".into());
+                    phase.set(6);
+                }
+            } else if phase.get()==6 && !ctx.display_order.lock().unwrap().is_empty() {
+                if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).expect("browsing fixture snapshot");}
+                ui.set_show_metadata_filters(true);
+                phase.set(7);
+            } else if phase.get()==7 {
+                if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path.with_extension("filters.png")).expect("small-window scrolling filter panel");}
+                ui.invoke_combination("delete".into());
+                assert!(!ctx.preferences.lock().unwrap().provider_combinations.contains_key("Fixture four"));
+                let _=ui.hide();let _=slint::quit_event_loop();
+            }
+        });
+    }
     if std::env::args().any(|arg| arg == "--startup-smoke") {
         let ctx = context.clone();
         let started = std::time::Instant::now();
@@ -1953,6 +2007,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(navigation_timer);
     drop(presentation_timer);
     drop(live_timer);
+    drop(browsing_timer);
     drop(animation_timer);
     let args: Vec<_> = std::env::args().collect();
     if let Some(pair) = args.windows(2).find(|p| p[0] == "--metrics") {
@@ -2045,6 +2100,7 @@ fn parse_accent(value: &str) -> Option<slint::Color> {
     ))
 }
 fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
+    ui.set_combination_names(ModelRc::new(VecModel::from(p.provider_combinations.keys().map(|s|s.clone().into()).collect::<Vec<_>>())));
     crate::filter_controls::apply(ui, &p.filters);
     ui.set_private_mode(p.private);
     ui.set_performance_mode(p.performance);
