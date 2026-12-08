@@ -211,7 +211,7 @@ jobs:
             desktop/docs/screenshots/ci-live.png
             desktop/docs/screenshots/ci-startup-policy.png
             desktop/docs/screenshots/ci-browsing*.png
-            desktop/docs/screenshots/ci-library.png
+            desktop/docs/screenshots/ci-library*.png
             desktop/docs/screenshots/accessibility-settings.png
             desktop/docs/benchmarks/ci-*.json
             desktop/target/release/provenance.json

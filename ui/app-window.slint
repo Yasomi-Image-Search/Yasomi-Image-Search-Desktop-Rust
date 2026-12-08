@@ -8,6 +8,7 @@ export struct MediaRow { cards: [MediaCard] }
 export struct DownloadCard { index:int, title:string, detail:string, progress:float, active:bool, retryable:bool }
 export struct SectionHeader {title:string,px:float,py:float}
 export struct BrowseRow {id:string,detail:string,previous:bool,next:bool,retry:bool}
+export struct CollectionCard {name:string,detail:string,cover:image}
 export component AppWindow inherits Window {
     title: "Yasomi · Image discovery";
     icon: @image-url("../assets/logo.png");
@@ -174,6 +175,11 @@ export component AppWindow inherits Window {
     callback open-collection(string);
     callback add-to-collection(string);
     callback rename-collection(string,string);
+    in property <[CollectionCard]> collection-cards;
+    in-out property <int> collection-page:0;
+    in-out property <bool> collection-more:false;
+    callback turn-collection-page(int);
+    callback set-collection-cover;
     in-out property <string> collection-name;
     in-out property <string> new-collection-name;
     in-out property <string> local-summary;
@@ -395,8 +401,21 @@ export component AppWindow inherits Window {
                     Action { label: "Rename"; activated => { root.rename-collection(root.collection-name,root.new-collection-name); } }
                 }
                 Text { text: "Save inspiration locally. Collections and favorites stay on this device."; color: Theme.muted; wrap: word-wrap; }
-                ScrollView { Text { text: root.local-summary; color: Theme.light ? #5b21b6 : #a78bfa; wrap: word-wrap; } }
-                Rectangle { vertical-stretch: 1; }
+                ListView {for card in root.collection-cards : GlassPanel {height:128px;
+                    HorizontalLayout {padding:10px;spacing:10px;
+                        Image {source:card.cover;image-fit:contain;width:96px;}
+                        VerticalLayout {
+                            Text {text:card.name;color:Theme.text;font-size:16px;overflow:elide;}
+                            Text {text:card.detail;color:Theme.muted;font-size:11px;wrap:word-wrap;}
+                        }
+                        Action {label:"Open";accessibility-label:"Open collection: "+card.name;activated=>{root.collection-name=card.name;root.open-collection(card.name);}}
+                    }
+                }}
+                HorizontalLayout {
+                    Action {label:"Previous collections";enabled:root.collection-page>0;activated=>{root.turn-collection-page(-1);}}
+                    Text {text:"Collection page "+(root.collection-page+1);color:Theme.muted;vertical-alignment:center;}
+                    Action {label:"Next collections";enabled:root.collection-more;activated=>{root.turn-collection-page(1);}}
+                }
             }
             if page == 4 : VerticalLayout {
                 ListView { for job in root.download-jobs : GlassPanel {
@@ -525,6 +544,7 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 LineEdit {enabled:root.preferences-ready; text <=> root.collection-name; placeholder-text: "Existing collection name"; }
                 Action { label: "Add to collection"; activated => { root.add-to-collection(root.collection-name); } }
+                Action {label:"Use as cover";activated=>{root.set-collection-cover();}}
             }
             HorizontalLayout {
                 spacing: 10px;

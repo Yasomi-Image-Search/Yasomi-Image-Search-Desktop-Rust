@@ -1,5 +1,25 @@
 # Local suggestions and post images
 
+## Collection covers
+
+Collections show bounded pages of twelve cards with creator/license details and
+small cover previews. The first stored item is the default cover. Add a permitted
+public item to a collection, then use **Use as cover** in its viewer to choose it
+explicitly. A cover must belong to that collection. Rename preserves the choice.
+Only the current twelve cover previews are requested, with bounded decode slots
+and cancellation when navigating or changing collection pages; bytes use the
+engine's reviewed provider-cache policies and remain in memory.
+
+Schema version 2 adds an indexed cover reference with cascading foreign keys;
+existing schema-1 items are preserved. Metadata backup version 2 includes cover
+keys, verifies their membership and merges without overwriting an existing local
+choice. Legacy version-1 backups remain importable; older clients may reject the
+new version rather than silently dropping covers. The hosted library fixture
+drives add/select-cover/rename and actual card rendering with synthetic image
+pixels. Separate storage tests cover migration and backup preservation.
+
+## Search and post navigation
+
 While typing at least two characters in a native search screen, Yasomi can show
 up to six matches from permitted local search history after a short debounce.
 It does not contact a suggestion service. Selecting a suggestion fills the field;

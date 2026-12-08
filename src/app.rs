@@ -30,6 +30,8 @@ struct Context {
     viewer_revision: Arc<AtomicU64>,
     viewer_cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
     suggestion_revision: Arc<AtomicU64>,
+    collection_revision: Arc<AtomicU64>,
+    collection_cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
     image_slots: Arc<tokio::sync::Semaphore>,
     engine: yasomi_engine::Engine,
     cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
@@ -957,6 +959,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         viewer_revision: Arc::default(),
         viewer_cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
         suggestion_revision: Arc::default(),
+        collection_revision: Arc::default(),
+        collection_cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
         image_slots: Arc::new(tokio::sync::Semaphore::new(4)),
         engine: yasomi_engine::Engine::new()?,
         cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
@@ -1688,6 +1692,23 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Err(error) => ctx.status(error),
             });
     });
+    let ctx=context.clone();
+    ui.on_turn_collection_page(move |direction| {
+        if !ctx.require_preferences() {return;}
+        if let Some(ui)=ctx.ui.upgrade() {refresh_collection_cards(&ctx,ui.get_collection_page().saturating_add(direction).max(0) as usize);}
+    });
+    let ctx=context.clone();
+    ui.on_set_collection_cover(move || {
+        if !ctx.require_preferences() {return;}
+        let Some(ui)=ctx.ui.upgrade() else {return;};
+        let name=ui.get_collection_name().to_string();
+        let Some(media)=ctx.media.lock().unwrap().get(*ctx.viewer.lock().unwrap()).cloned() else {return;};
+        let worker=ctx.clone();
+        ctx.runtime.spawn_blocking(move||match storage::set_collection_cover(&name,&media.key()) {
+            Ok(())=>{worker.status(format!("Collection cover set: {name}"));refresh_collection_cards(&worker,0);}
+            Err(error)=>worker.status(error),
+        });
+    });
     let ctx = context.clone();
     ui.on_open_collection(move |name| {
         let ctx = ctx.clone();
@@ -1864,6 +1885,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 7=>{
                     assert!(ctx.viewer_cancellation.lock().unwrap().is_cancelled());
+                    ui.set_collection_name("Fixture gallery".into());
+                    ui.invoke_create_collection("Fixture gallery".into());phase.set(8);
+                }
+                8 if ui.get_local_summary().contains("Fixture gallery")=>{
+                    ui.invoke_add_to_collection("Fixture gallery".into());phase.set(9);
+                }
+                9 if ui.get_status().starts_with("Added to collection:")=>{
+                    ui.invoke_view(0);phase.set(10);
+                }
+                10 if ui.get_show_viewer()=>{
+                    ui.invoke_set_collection_cover();phase.set(11);
+                }
+                11 if ui.get_status().starts_with("Collection cover set:")=>{
+                    ui.set_show_viewer(false);ui.invoke_navigate(3);phase.set(12);
+                }
+                12 if ui.get_collection_cards().row_data(0).is_some_and(|c|c.cover.size().width>0)=>{
+                    assert_eq!(ui.get_collection_cards().row_count(),1);
+                    assert_eq!(ui.get_collection_cards().row_data(0).unwrap().name,"Fixture gallery");
+                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path.with_extension("covers.png")).expect("collection covers snapshot");}
+                    ui.invoke_rename_collection("Fixture gallery".into(),"Renamed cover".into());phase.set(13);
+                }
+                13 if ui.get_collection_cards().row_data(0).is_some_and(|c|c.name=="Renamed cover" && c.cover.size().width>0)=>{
                     let _=ui.hide();let _=slint::quit_event_loop();
                 }
                 _=>{}
@@ -2474,6 +2517,7 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
 }
 
 fn refresh_summary(context: &Context, downloads: bool) {
+    if !downloads {refresh_collection_cards(context,0);}
     let ctx = context.clone();
     context
         .runtime
@@ -2485,6 +2529,49 @@ fn refresh_summary(context: &Context, downloads: bool) {
             }
             Err(error) => ctx.status(error),
         });
+}
+
+fn refresh_collection_cards(context:&Context,page:usize) {
+    if !context.startup.is_ready() {return;}
+    let revision=context.collection_revision.fetch_add(1,Ordering::SeqCst)+1;
+    let cancel=context.cancellation.lock().unwrap().child_token();
+    {let mut previous=context.collection_cancellation.lock().unwrap();previous.cancel();*previous=cancel.clone();}
+    let ctx=context.clone();
+    context.runtime.spawn(async move {
+        let data=tokio::task::spawn_blocking(move||storage::collection_page(page)).await;
+        let Ok(Ok((cards,more)))=data else {ctx.status("Could not load collection covers. Existing data was preserved.");return;};
+        if ctx.collection_revision.load(Ordering::SeqCst)!=revision || cancel.is_cancelled() {return;}
+        let model=cards.iter().map(|card|(card.name.clone(),format!("{} images{}",card.count,card.cover.as_ref().map(|m|format!(" · {} · {} · {}",m.provider,m.author.as_deref().unwrap_or("Creator not supplied"),m.license.as_deref().unwrap_or("License unknown"))).unwrap_or_default()))).collect::<Vec<_>>();
+        let ready=ctx.clone();
+        let _=ctx.ui.upgrade_in_event_loop(move|ui| {
+            if ready.collection_revision.load(Ordering::SeqCst)==revision {
+                ui.set_collection_cards(ModelRc::new(VecModel::from(model.into_iter().map(|(name,detail)|crate::CollectionCard {name:name.into(),detail:detail.into(),cover:slint::Image::default()}).collect::<Vec<_>>())));
+                ui.set_collection_page(page as i32);ui.set_collection_more(more);
+            }
+        });
+        for card in cards {
+            let Some(media)=card.cover else {continue;};
+            let Some(url)=media.preview_url.or(media.original_url) else {continue;};
+            let worker=ctx.clone();let cancel=cancel.clone();
+            ctx.runtime.spawn(async move {
+                let _permit=tokio::select! {biased;_=cancel.cancelled()=>return,p=worker.image_slots.clone().acquire_owned()=>match p {Ok(p)=>p,Err(_)=>return}};
+                let result=async {
+                    if std::env::args().any(|a|a=="--library-smoke") {return Ok::<_,String>((120,100,vec![120;120*100*4]));}
+                    let bytes=tokio::select! {biased;_=cancel.cancelled()=>return Err("Cancelled".into()),b=yasomi_engine::api::cached_media_bytes(media.provider,url,MAX_THUMBNAIL_BYTES)=>b?};
+                    tokio::task::spawn_blocking(move||decode_scaled(&bytes,180,180)).await.map_err(|e|e.to_string())?
+                }.await;
+                let Ok((width,height,pixels))=result else {return;};
+                if cancel.is_cancelled() {return;}
+                let _=worker.ui.clone().upgrade_in_event_loop(move |ui| {
+                    if worker.collection_revision.load(Ordering::SeqCst)!=revision {return;}
+                    let model=ui.get_collection_cards();
+                    if let Some((index,mut row))=model.iter().enumerate().find(|(_,row)|row.name.as_str()==card.name.as_str()) {
+                        row.cover=Thumbnail {width,height,pixels:Arc::new(pixels)}.image();model.set_row_data(index,row);
+                    }
+                });
+            });
+        }
+    });
 }
 
 fn download(context: &Context) {
