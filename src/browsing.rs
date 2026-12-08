@@ -65,7 +65,7 @@ impl Browser {
                     .take(PAGE_RECORDS)
                     .collect();
                 window.page = page;
-                window.next = next.filter(|&n| n > page);
+                window.next = next.filter(|&n| n > page && n <= 500);
                 window.failed = None;
             }
             Err(error) => {

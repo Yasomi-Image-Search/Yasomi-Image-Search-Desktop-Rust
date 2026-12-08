@@ -26,7 +26,8 @@ $watch.Stop()
 if ($process.ExitCode -ne 0) { throw "Native smoke exited with code $($process.ExitCode)" }
 [ordered]@{
     renderer = 'winit-software'
-    workload = 'Openverse moon: first-page search, thumbnails, viewer, favorite, collection, permitted original download'
+    workload = 'Openverse moon: safe first-page search (20), thumbnail, viewer, favorite, collection, permitted original download, backup export/restore, local history'
+    workload_id = 'yasomi-openverse-moon-full-v1'
     executable = $binary
     source_commit = (git rev-parse HEAD)
     runner_os = $env:RUNNER_OS

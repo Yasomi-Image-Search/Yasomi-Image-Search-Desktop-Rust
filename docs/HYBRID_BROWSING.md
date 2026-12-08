@@ -8,7 +8,8 @@ continue to operate on fetched records without changing that request.
 The client retains one current page for each participating native provider, with
 at most 60 unique records per source (current adapters request at most 50).
 A late source gets its own page even after faster sources have filled theirs.
-There is no global first-arrival limit or total page-browsing cutoff. Decoded
+There is no global first-arrival record limit. The shared protocol accepts page
+numbers 1–500; provider-supplied cursors determine available pages within it. Decoded
 previews and instantiated cards remain bounded to the viewport/cache budget.
 
 Open **Source pages / retry** to select a provider and fetch its previous or next

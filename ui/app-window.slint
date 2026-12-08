@@ -360,7 +360,7 @@ export component AppWindow inherits Window {
                                 Text { text: item.title; color: Theme.text; font-size: 12px; overflow: elide; }
                                 HorizontalLayout {
                                     Text { text: item.subtitle; color: Theme.light ? #5b21b6 : #a78bfa; font-size: 10px; overflow: elide; }
-                                    Action { label: item.favorite ? "♥" : "♡";accessibility-label:(item.favorite ? "Remove favorite: " : "Add favorite: ")+item.title; min-width: 34px; height: 28px; activated => { root.favorite(item.index); } }
+                                    Action { label: item.favorite ? "Saved" : "Save";accessibility-label:(item.favorite ? "Remove favorite: " : "Add favorite: ")+item.title; min-width: 64px; height: 28px; activated => { root.favorite(item.index); } }
                                 }
                             }
                             forward-focus: media-focus;

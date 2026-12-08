@@ -1,22 +1,69 @@
 # Native desktop verification
 
-## December 7 dependency advisory follow-up
+## Current hosted checkpoints
 
-Hosted audit run `47863513718` found newly published `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650` against locked serde_json 1.0.154. Earlier zero-vulnerability audit results below are historical and do not clear that lockfile. Hosted lock-refresh run `47865246780` generated a source patch resolving serde_json to 1.0.157, and the client minimum is now 1.0.157. The patch also retains the resolver's corrected bindgen/syn dependency edge. A fresh complete hosted audit/build/runtime run is required before calling the patched candidate security-green.
+All builds, tests, formatters, native launches and benchmarks after the owner's
+hosted-only instruction run on GitHub Actions. Local operations are source/Git
+edits and inspection of downloaded hosted evidence. No task-owned compiler or app
+process was active when that instruction took effect.
 
-## Remote verification and local filters
+| Source | Authoritative run | Observed result |
+| --- | --- | --- |
+| `50e56e7` | [48063506036](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48063506036) | Full Windows/Ubuntu 22.04 success: startup privacy gate, live workflow, UI Automation, X11/Wayland, embedded fonts, filters, audit/secrets |
+| `40226c85915448ee24e669e32750251e824f870c` | [48066314791](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48066314791) | Full success with final Engine `2fd98de6bf56b3688ee2c0d33529833809f05cee`, serde_json 1.0.157 and pin-project-lite 0.2.19; live and benchmark inputs enabled |
+| `47aa487` | [48067638925](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48067638925) | Full success, 34 native tests, actual synthetic paging/retry/combinations/scrolling fixture on both platforms and Linux 150% layout screenshots; live inputs disabled |
+| `d919626` | [48127094036](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48127094036) | Full success including opt-in live/benchmark, stronger queued-preview cancellation/re-request regression and safe page card replacement |
 
-Hosted run `47515542362` for `016977f` passed all Windows checks, including the 26 tests, real UI Automation, native filter callbacks, embedded fonts/light mode, live Openverse workflow and benchmark. Ubuntu 22.04 passed tests/build, native filters, X11, headless Wayland and FemtoVG with Mesa; its opt-in live test exposed an overwritten temporary download directory and missing XDG Downloads fallback. The follow-up fixes are verified separately on a feature branch; the failed Linux live check is not reported as success.
+The final-engine checkpoint's Windows binary is 30,404,608 bytes, SHA-256
+`0af4b7cd140a1436707886daf18db40fa75d773211b1cd477a4b60b48af18931`.
+Hosted artifact IDs are Windows `16171390809` (`native-desktop-Windows`) and Linux
+`16170674403` (`native-desktop-Linux`); each includes binary/source provenance,
+fresh dependency SBOM, notices and screenshots. Later source changes require
+their own successful run; these measurements are not automatically attributed to them.
 
-The one hosted Windows benchmark completed in 1,968 ms, with sampled peak working set 76,742,656 bytes and CPU 500 ms. Internal event-loop readiness was 14 ms, first response 78 ms and first decoded thumbnail 140 ms. This is one hosted-runner observation, not a local-PC or hardware-GPU benchmark and not a performance trend. Its JSON and provenance belong to the Windows artifact from that run.
+One Windows software-rendered final-engine run completed the Openverse `moon`
+search/thumbnail/viewer/favorite/collection/permitted-download/backup/history
+sequence in 2,230 ms, sampled peak working set 66,306,048 bytes and CPU 312.5 ms.
+Internal event-loop readiness was 11 ms, first response 203 ms and first decoded
+thumbnail 261 ms. Sampling is every 20 ms; timer settle waits and variable network
+latency are included. This is neither first-paint timing nor a hardware-GPU,
+frame-rate, endurance or comparative performance claim. Raw JSON is in that run's
+Windows artifact, `docs/benchmarks/ci-windows-software.json`.
 
-The startup follow-up blocks effectful controls, search/history, saved-setting writes and account operations until saved policy is applied. Loading failures preserve data and leave operations locked with retry/data-folder recovery. A controlled delayed-hydration native fixture attempts search/settings/account actions while defaults are visible, then releases the load and verifies saved private mode and empty history. Live smoke overrides are applied after hydration, with an explicit temporary-download-path assertion. Linux without XDG Downloads falls back only to the user's home `Downloads/Yasomi`; an unavailable home/download location requires an explicit Settings path.
+The startup gate blocks search/history writes, settings and accounts until saved
+policy is applied. The deterministic native fixture attempts those actions during
+delayed hydration, then verifies saved private mode and empty history. An actual
+hosted failure exposed concurrent SQLite initialization returning `database is
+locked`; initialization is now serialized and existing-schema connections avoid
+repeating WAL/schema writes. Both platforms subsequently passed. Downloads use an
+explicit configured directory, reported Downloads, or home `Downloads/Yasomi`;
+absence of all three requires choosing a directory rather than the working folder.
 
-Following the owner's request, subsequent builds, tests, native launches and benchmarks run in GitHub Actions. No task-owned native/compiler process was active at the switch. Earlier measurements and executable checksums below remain historical checkpoints; they do not describe the current unverified remote build.
+The paging fixture is explicitly synthetic. It checks late-source retention,
+failed-page retry without requerying peers, previous/next controls, named
+combinations, continuation after editing unsubmitted criteria, and viewport-bounded
+cards. Downloaded 900×720 and 150% screenshots were inspected: captions remain
+visible and filters occupy a dedicated scrolling panel. See
+[HYBRID_BROWSING.md](HYBRID_BROWSING.md). Physical-input/screen-reader completeness,
+production Pinterest authorization and production signed updates remain unproven.
 
-The next revision pins Engine `df3063c609d79ef7c9ad38ea12c0d9159cbb330e` and wires its local metadata filters and newest-reported-day ordering into Slint. Twenty-six local tests passed before the switch, including numeric input validation and source-preserving filter/ordering/tab constraints. The final control-label edits and expanded native filter workflow require the remote run. That synthetic workflow rejects invalid size/calendar inputs, applies creator/license criteria, verifies an empty provider tab, preserves a provider page cursor and clears filters; it does not claim a live API result.
+Hosted audit `47863513718` previously found `RUSTSEC-2026-0649`/`0650` against
+serde_json 1.0.154. The hosted resolver patch moved to 1.0.157 and retained its
+corrected bindgen/syn edge; the final-engine run's fresh audit passed. Earlier
+zero-vulnerability statements below are historical, not clearance for old-lock
+binaries. Dependency maintenance warnings remain visible in the audit artifact.
 
-The remote workflow builds on Windows and Ubuntu 22.04, exercises software rendering and X11/headless Weston Wayland, verifies embedded fonts/light theme and uses actual Windows UI Automation actions. Linux FemtoVG compatibility uses Mesa llvmpipe, so no hardware GPU-utilization claim is made. Workflow dispatch inputs `live_smoke=true` and `benchmark=true` opt into public Openverse requests and measured Windows results. Outputs include screenshots, binary provenance/checksums, a dependency SBOM, runtime linkage and audit evidence. All new remote results remain pending until their run succeeds.
+Linux builds use Ubuntu 22.04, software X11/headless Weston Wayland and FemtoVG
+with Mesa llvmpipe. No hardware GPU claim is made. Windows UI Automation invokes
+only the launched app's PID-verified controls. Workflow inputs `live_smoke=true`
+and `benchmark=true` opt into public Openverse requests. No production release is
+published by these checks.
+
+## Historical checkpoints
+
+The dated checks and executable hashes below describe earlier implementations and
+the platforms actually exercised then. Later hosted rows above supersede pending
+Linux/security statements here; the older binaries retain their original scope.
 
 ## Accessibility and embedded-font follow-up
 
