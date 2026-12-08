@@ -18,6 +18,15 @@ new version rather than silently dropping covers. The hosted library fixture
 drives add/select-cover/rename and actual card rendering with synthetic image
 pixels. Separate storage tests cover migration and backup preservation.
 
+Every library addition, rename, cover update, preference save and backup merge
+validates the complete resulting export before its SQLite transaction commits.
+The aggregate limits are 5 MiB, 500 collections and 5000 media occurrences across
+favorites and collection items, including complete attribution/source metadata.
+Repeated individually valid imports cannot exceed them. Conflicting metadata for
+the same saved key is rejected atomically instead of silently dropping incoming
+attribution. Existing data and cover references survive rejection. Removing a
+favorite remains possible when recovering an older oversized library.
+
 ## Search and post navigation
 
 While typing at least two characters in a native search screen, Yasomi can show
