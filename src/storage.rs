@@ -1,7 +1,7 @@
 use crate::models::Media;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -136,7 +136,12 @@ pub fn data_dir() -> Result<PathBuf, String> {
 fn connection() -> Result<Connection, String> {
     let dir = data_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let db = Connection::open(dir.join("desktop.db")).map_err(|e| e.to_string())?;
+    open_database(&dir.join("desktop.db"))
+}
+fn open_database(path: &Path) -> Result<Connection, String> {
+    static DATABASE_INITIALIZATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _initialization = DATABASE_INITIALIZATION.lock().map_err(|_| "Database initialization worker stopped".to_owned())?;
+    let db = Connection::open(path).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
     migrate(&db).map_err(|e| e.to_string())?;
@@ -147,6 +152,9 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
     let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version > 1 {
         return Err(rusqlite::Error::InvalidQuery);
+    }
+    if version == 1 {
+        return db.execute_batch("PRAGMA foreign_keys=ON;");
     }
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS favorites(key TEXT PRIMARY KEY,media TEXT NOT NULL); CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS history(query TEXT PRIMARY KEY,used_at TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS collections(name TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS collection_items(collection TEXT NOT NULL REFERENCES collections(name) ON UPDATE CASCADE, key TEXT NOT NULL, media TEXT NOT NULL,PRIMARY KEY(collection,key)); CREATE TABLE IF NOT EXISTS downloads(path TEXT PRIMARY KEY,source TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP); PRAGMA user_version=1;")
 }
@@ -554,6 +562,30 @@ fn metadata_permitted(provider: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn concurrent_startup_connections_preserve_both_workers_without_schema_lock_races() {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("yasomi-schema-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let database = directory.join("desktop.db");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let workers = (0..2).map(|worker| {
+                let path = &database;
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    let db = open_database(path).unwrap();
+                    db.execute("INSERT INTO preferences(key,value) VALUES(?1,'{}')", [format!("worker-{worker}")]).unwrap();
+                })
+            }).collect::<Vec<_>>();
+            for worker in workers { worker.join().unwrap(); }
+        });
+        let db = open_database(&database).unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM preferences", [], |row| row.get::<_, u32>(0)).unwrap(), 2);
+        drop(db);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
     #[test]
     fn backup_merge_preserves_data_and_never_restores_trust_or_credentials() {
         let mut db = Connection::open_in_memory().unwrap();
