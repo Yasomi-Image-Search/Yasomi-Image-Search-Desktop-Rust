@@ -16,6 +16,12 @@ export component AppWindow inherits Window {
     default-font-family: "Noto Sans";
     in-out property <int> page: 0;
     in-out property <string> query;
+    in property <[string]> search-suggestions;
+    callback suggest-history;
+    callback select-suggestion(string);
+    changed query => {root.suggest-history();}
+    changed private-mode => {root.suggest-history();}
+    changed page => {root.suggest-history();}
     in-out property <string> heading: "Find your next inspiration.";
     in-out property <string> status: "Loading saved privacy and provider preferences…";
     in-out property <bool> preferences-ready: false;
@@ -29,6 +35,8 @@ export component AppWindow inherits Window {
     in-out property <bool> safe-only: true;
     in-out property <bool> search-enabled: true;
     in-out property <bool> show-viewer: false;
+    callback viewer-visibility-changed;
+    changed show-viewer => {root.viewer-visibility-changed();}
     in-out property <bool> animation-available: false;
     in-out property <bool> animation-playing: true;
     in-out property <bool> reduced-motion: false;
@@ -147,6 +155,9 @@ export component AppWindow inherits Window {
     callback open-source;
     callback download;
     callback next-media(int);
+    callback next-post-image(int);
+    in-out property <int> post-image-count:1;
+    in-out property <int> post-image-index:0;
     callback save-settings;
     callback apply-appearance;
     callback export-settings;
@@ -222,6 +233,11 @@ export component AppWindow inherits Window {
                 spacing: 10px; height: 44px;
                 LineEdit {enabled:root.preferences-ready; text <=> root.query; placeholder-text: page == 2 ? "Filter favorites…" : "Search images, artists, ideas…"; accepted => { root.search(); } }
                 Action { label: root.busy ? "Searching…" : "Search  →"; primary: true; activated => { root.search(); } }
+            }
+            if (page == 1 || (page == 7 && root.search-enabled)) && !root.private-mode && root.search-suggestions.length > 0 : ScrollView {height:36px;content-height:34px;content-width:root.search-suggestions.length * 180px;
+                HorizontalLayout {spacing:4px;
+                    for suggestion in root.search-suggestions : Action {label:suggestion;accessibility-label:"Use local history suggestion: "+suggestion;min-width:176px;max-width:176px;height:32px;activated=>{root.select-suggestion(suggestion);}}
+                }
             }
             if (page == 1 || (page == 7 && search-enabled)) && root.show-search-options : CheckBox {enabled:root.preferences-ready; text: "Safe-rated images only (unrated results are hidden)"; checked <=> root.safe-only; }
             if page == 7 && !search-enabled : Action { label: "Open official website ↗"; activated => { root.open-provider(); } }
@@ -498,6 +514,11 @@ export component AppWindow inherits Window {
                 Text { text: root.viewer-title; color: #f5f5f5; font-size: 23px; overflow: elide; }
                 if viewer-group-count > 1 : Action {min-width:250px;label:root.viewer-group-label+" · next source";activated=>{root.next-source();}}
                 Action { accessible-id:"viewer-close";label: "Close  ×"; activated => { root.show-viewer = false; root.zoom = 1; } }
+            }
+            if root.post-image-count > 1 : HorizontalLayout {
+                Action {label:"Previous post image";activated=>{root.next-post-image(-1);}}
+                Text {text:"Post image "+(root.post-image-index+1)+" / "+root.post-image-count;color:#f5f5f5;vertical-alignment:center;}
+                Action {label:"Next post image";activated=>{root.next-post-image(1);}}
             }
             ScrollView { Image { source: root.viewer-image; image-fit: contain; width: (root.width - 80px) * root.zoom; height: (root.height - 230px) * root.zoom; } }
             ScrollView { max-height: 110px; Text { text: root.viewer-detail; color: #bba8cf; wrap: word-wrap; } }

@@ -150,6 +150,7 @@ pub fn isolated_run() -> bool {
                 | "--ui-automation-smoke"
                 | "--startup-smoke"
                 | "--browsing-smoke"
+                | "--library-smoke"
         )
     })
 }

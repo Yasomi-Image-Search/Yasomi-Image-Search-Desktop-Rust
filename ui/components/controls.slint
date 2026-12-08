@@ -13,7 +13,7 @@ export component Action inherits Rectangle {
     border-color: focus.has-focus || touch.has-hover ? Theme.focus : (primary ? #9b75f9 : Theme.border);
     background: primary ? Theme.primary : (touch.has-hover ? Theme.hover : Theme.surface);
     animate background { duration: Theme.performance ? 0ms : 130ms; }
-    Text { text: root.label; color: root.primary ? Theme.primary-text : Theme.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+    Text { text: root.label; color: root.primary ? Theme.primary-text : Theme.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; overflow:elide; }
     touch := TouchArea { enabled: root.usable; clicked => { root.activated(); } }
     forward-focus: focus;
     focus := FocusScope {

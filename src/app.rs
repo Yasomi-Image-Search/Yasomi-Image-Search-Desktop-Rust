@@ -26,6 +26,10 @@ struct Context {
     browser: Arc<Mutex<crate::browsing::Browser>>,
     search_slots: Arc<tokio::sync::Semaphore>,
     viewer: Arc<Mutex<usize>>,
+    viewer_post: Arc<Mutex<usize>>,
+    viewer_revision: Arc<AtomicU64>,
+    viewer_cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
+    suggestion_revision: Arc<AtomicU64>,
     image_slots: Arc<tokio::sync::Semaphore>,
     engine: yasomi_engine::Engine,
     cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
@@ -76,6 +80,25 @@ impl Thumbnail {
 }
 
 impl Context {
+    fn suggest_history(&self) {
+        let revision=self.suggestion_revision.fetch_add(1,Ordering::SeqCst)+1;
+        let Some(ui)=self.ui.upgrade() else {return;};
+        ui.set_search_suggestions(ModelRc::default());
+        let query=ui.get_query().to_string();
+        if !self.startup.is_ready() || ui.get_private_mode() || self.preferences.lock().unwrap().private || !matches!(ui.get_page(),1|7) || (ui.get_page()==7 && !ui.get_search_enabled()) || query.trim().len()<2 || query.len()>512 {return;}
+        let ctx=self.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(180)).await;
+            if ctx.suggestion_revision.load(Ordering::SeqCst)!=revision {return;}
+            let prefix=query.clone();
+            let Ok(Ok(items))=tokio::task::spawn_blocking(move||storage::search_history(&prefix)).await else {return;};
+            let _=ctx.ui.clone().upgrade_in_event_loop(move |ui| {
+                if ctx.suggestion_revision.load(Ordering::SeqCst)==revision && ctx.startup.is_ready() && !ui.get_private_mode() && !ctx.preferences.lock().unwrap().private && ui.get_query().as_str()==query.as_str() && matches!(ui.get_page(),1|7) && (ui.get_page()!=7 || ui.get_search_enabled()) {
+                    ui.set_search_suggestions(ModelRc::new(VecModel::from(items.into_iter().take(6).map(Into::into).collect::<Vec<_>>())));
+                }
+            });
+        });
+    }
     fn require_preferences(&self) -> bool {
         if self.startup.is_ready() {
             return true;
@@ -535,6 +558,8 @@ impl Context {
             self.request_pages(pages);
             return;
         }
+        self.suggestion_revision.fetch_add(1,Ordering::SeqCst);
+        if let Some(ui)=self.ui.upgrade() {ui.set_search_suggestions(ModelRc::default());}
         if query.trim().is_empty() {
             self.status("Enter a search term to begin.");
             return;
@@ -675,6 +700,8 @@ impl Context {
             return;
         };
         *self.viewer.lock().unwrap() = index;
+        *self.viewer_post.lock().unwrap() = 0;
+        let post_urls=crate::post_images::urls(&media);
         *self.playback.lock().unwrap() = None;
         let group = self
             .result_groups
@@ -704,15 +731,17 @@ impl Context {
                     .join("\n\n")
             })
             .unwrap_or_default();
-        let large_url = if std::env::args().any(|a| a == "--presentation-smoke") {
+        let large_url = if std::env::args().any(|a| matches!(a.as_str(),"--presentation-smoke"|"--library-smoke")) {
             None
         } else {
-            media.original_url.clone().or(media.preview_url.clone())
+            post_urls.first().cloned()
         };
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
             ui.set_viewer_image(slint::Image::default());
             ui.set_animation_available(false);
             ui.set_animation_playing(true);
+            ui.set_post_image_count(post_urls.len() as i32);
+            ui.set_post_image_index(0);
             ui.set_viewer_group_count(group.as_ref().map(|g| g.sources.len() as i32).unwrap_or(1));
             ui.set_viewer_group_label(
                 if group.as_ref().is_some_and(|g| g.visually_similar) {
@@ -747,12 +776,29 @@ impl Context {
             );
             ui.set_show_viewer(true);
         });
-        if let Some(url) = large_url {
+        if let Some(url) = large_url { self.load_viewer_image(index,url); }
+    }
+    fn next_post_image(&self, direction:i32) {
+        let index=*self.viewer.lock().unwrap();
+        let Some(media)=self.media.lock().unwrap().get(index).cloned() else {return;};
+        let urls=crate::post_images::urls(&media);
+        if urls.len()<2 {return;}
+        let position=(*self.viewer_post.lock().unwrap() as i32+direction).rem_euclid(urls.len() as i32) as usize;
+        *self.viewer_post.lock().unwrap()=position;
+        *self.playback.lock().unwrap()=None;
+        if let Some(ui)=self.ui.upgrade() {ui.set_post_image_index(position as i32);ui.set_animation_available(false);}
+        self.load_viewer_image(index,urls[position].clone());
+    }
+    fn load_viewer_image(&self, index:usize, url:String) {
+        let revision=self.viewer_revision.fetch_add(1,Ordering::SeqCst)+1;
+        let cancel=self.cancellation.lock().unwrap().child_token();
+        {let mut previous=self.viewer_cancellation.lock().unwrap();previous.cancel();*previous=cancel.clone();}
+        if std::env::args().any(|a| matches!(a.as_str(),"--presentation-smoke"|"--library-smoke")) {return;}
+        {
             let context = self.clone();
             let generation = self.generation.load(Ordering::SeqCst);
             self.runtime.spawn(async move {
                 let result = async {
-                    let cancel = context.cancellation.lock().unwrap().clone();
                     let bytes = fetch_bounded(&url, 32 * 1024 * 1024, &cancel).await?;
                     tokio::task::spawn_blocking(move || {
                         let still = decode_scaled(&bytes, 2400, 2400)?;
@@ -766,6 +812,7 @@ impl Context {
                 if let Ok(((width, height, pixels), frames)) = result {
                     let _ = context.ui.clone().upgrade_in_event_loop(move |ui| {
                         if context.generation.load(Ordering::SeqCst) == generation
+                            && context.viewer_revision.load(Ordering::SeqCst) == revision
                             && *context.viewer.lock().unwrap() == index
                             && ui.get_show_viewer()
                         {
@@ -854,6 +901,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         browser: Arc::default(),
         search_slots: Arc::new(tokio::sync::Semaphore::new(4)),
         viewer: Arc::default(),
+        viewer_post: Arc::default(),
+        viewer_revision: Arc::default(),
+        viewer_cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
+        suggestion_revision: Arc::default(),
         image_slots: Arc::new(tokio::sync::Semaphore::new(4)),
         engine: yasomi_engine::Engine::new()?,
         cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
@@ -1022,6 +1073,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     ui.get_safe_only(),
                 );
             }
+        }
+    });
+    let ctx=context.clone();
+    ui.on_suggest_history(move ||ctx.suggest_history());
+    let ctx=context.clone();
+    ui.on_select_suggestion(move |query| {
+        if !ctx.require_preferences() {return;}
+        if let Some(ui)=ctx.ui.upgrade() {
+            if ui.get_private_mode() || ctx.preferences.lock().unwrap().private {return;}
+            ui.set_query(query);
+            ctx.suggestion_revision.fetch_add(1,Ordering::SeqCst);
+            ui.set_search_suggestions(ModelRc::default());
+        }
+    });
+    let ctx=context.clone();
+    ui.on_next_post_image(move |direction|ctx.next_post_image(direction));
+    let ctx=context.clone();
+    ui.on_viewer_visibility_changed(move || {
+        if ctx.ui.upgrade().is_some_and(|ui|!ui.get_show_viewer()) {
+            ctx.viewer_revision.fetch_add(1,Ordering::SeqCst);
+            ctx.viewer_cancellation.lock().unwrap().cancel();
+            *ctx.playback.lock().unwrap()=None;
         }
     });
     let ctx = context.clone();
@@ -1481,7 +1554,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let media = ctx.media.lock().unwrap().get(selected).cloned();
             if let Some(media) = media {
                 let value = if image_url {
-                    media.original_url.or(media.preview_url)
+                    crate::post_images::urls(&media).get(*ctx.viewer_post.lock().unwrap()).cloned()
                 } else {
                     Some(media.source_url)
                 };
@@ -1522,11 +1595,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_clear_history(move || {
+        if !ctx.require_preferences() {return;}
+        ctx.suggestion_revision.fetch_add(1,Ordering::SeqCst);
+        if let Some(ui)=ctx.ui.upgrade() {ui.set_search_suggestions(ModelRc::default());}
         let ctx = ctx.clone();
         ctx.clone()
             .runtime
             .spawn_blocking(move || match storage::history(None) {
                 Ok(()) => {
+                    ctx.suggestion_revision.fetch_add(1,Ordering::SeqCst);
+                    let _=ctx.ui.upgrade_in_event_loop(|ui|ui.set_search_suggestions(ModelRc::default()));
                     ctx.status("Search history cleared.");
                     refresh_history(&ctx, String::new());
                 }
@@ -1665,6 +1743,64 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let live_timer = slint::Timer::default();
     let presentation_timer = slint::Timer::default();
     let browsing_timer = slint::Timer::default();
+    let library_timer = slint::Timer::default();
+    if std::env::args().any(|a|a=="--library-smoke") {
+        let ctx=context.clone();
+        let started=std::time::Instant::now();
+        let phase=std::cell::Cell::new(0u8);
+        let changed_at=std::cell::Cell::new(None::<std::time::Instant>);
+        library_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move || {
+            let Some(ui)=ctx.ui.upgrade() else {return;};
+            assert!(started.elapsed()<Duration::from_secs(20),"Library fixture phase {}: {}",phase.get(),ui.get_status());
+            if !ctx.startup.is_ready() {assert_eq!(ui.get_search_suggestions().row_count(),0);return;}
+            match phase.get() {
+                0=>{
+                    phase.set(1);
+                    let worker=ctx.clone();
+                    ctx.runtime.spawn(async move {
+                        tokio::task::spawn_blocking(||storage::history(Some("moon"))).await.unwrap().unwrap();
+                        let _=worker.ui.upgrade_in_event_loop(|ui|{ui.invoke_navigate(1);ui.set_query("mo".into());});
+                    });
+                }
+                1 if ui.get_search_suggestions().row_count()==1=>{
+                    assert_eq!(ui.get_search_suggestions().row_data(0).unwrap(),"moon");
+                    ui.set_private_mode(true);
+                    assert_eq!(ui.get_search_suggestions().row_count(),0);
+                    ui.invoke_select_suggestion("blocked private suggestion".into());
+                    assert_eq!(ui.get_query(),"mo");
+                    ui.set_private_mode(false);
+                    ui.set_query("no matching local query".into());
+                    changed_at.set(Some(std::time::Instant::now()));phase.set(2);
+                }
+                2 if changed_at.get().is_some_and(|t|t.elapsed()>Duration::from_millis(400))=>{
+                    assert_eq!(ui.get_search_suggestions().row_count(),0,"stale history result leaked into edited query");
+                    ui.set_query("mo".into());phase.set(3);
+                }
+                3 if ui.get_search_suggestions().row_count()==1=>{
+                    ui.invoke_select_suggestion("moon".into());
+                    assert_eq!(ui.get_query(),"moon");assert_eq!(ui.get_search_suggestions().row_count(),0);
+                    assert!(ctx.current_query.lock().unwrap().is_empty(),"filling a suggestion executed a search");
+                    let mut media=Media {provider:"met".into(),id:"fixture".into(),title:"Synthetic Met multi-image metadata fixture".into(),source_url:"https://www.metmuseum.org/art/collection/search/123".into(),original_url:Some("https://images.metmuseum.org/main.jpg".into()),download_allowed:true,license:Some("CC0-1.0".into()),..Default::default()};
+                    media.extra.insert("metadata".into(),serde_json::json!({"additional_images":["https://images.metmuseum.org/second.jpg","https://images.metmuseum.org/third.jpg"]}));
+                    *ctx.media.lock().unwrap()=vec![media];ctx.view(0);phase.set(4);
+                }
+                4 if ui.get_show_viewer()=>{
+                    assert_eq!(ui.get_post_image_count(),3);
+                    ui.invoke_next_post_image(1);assert_eq!(ui.get_post_image_index(),1);
+                    ui.invoke_next_post_image(-1);assert_eq!(ui.get_post_image_index(),0);
+                    ui.invoke_next_post_image(-1);assert_eq!(ui.get_post_image_index(),2);
+                    phase.set(5);
+                }
+                5=>{
+                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).expect("library fixture snapshot");}
+                    ui.set_show_viewer(false);
+                    assert!(ctx.viewer_cancellation.lock().unwrap().is_cancelled());
+                    let _=ui.hide();let _=slint::quit_event_loop();
+                }
+                _=>{}
+            }
+        });
+    }
     if std::env::args().any(|a| a == "--browsing-smoke") {
         let ctx = context.clone();
         let started = std::time::Instant::now();
@@ -2138,6 +2274,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(presentation_timer);
     drop(live_timer);
     drop(browsing_timer);
+    drop(library_timer);
     drop(animation_timer);
     let args: Vec<_> = std::env::args().collect();
     if let Some(pair) = args.windows(2).find(|p| p[0] == "--metrics") {
@@ -2283,9 +2420,10 @@ fn refresh_summary(context: &Context, downloads: bool) {
 
 fn download(context: &Context) {
     let index = *context.viewer.lock().unwrap();
-    let Some(media) = context.media.lock().unwrap().get(index).cloned() else {
+    let Some(mut media) = context.media.lock().unwrap().get(index).cloned() else {
         return;
     };
+    if let Some(url)=crate::post_images::urls(&media).get(*context.viewer_post.lock().unwrap()).cloned() {media.original_url=Some(url);}
     if !media.download_allowed || media.original_url.is_none() {
         context.status("This image has no permitted downloadable original.");
         return;
