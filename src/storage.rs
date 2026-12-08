@@ -31,6 +31,8 @@ pub struct Preferences {
     pub update_channel: String,
     pub filters: yasomi_engine::filters::MetadataFilters,
     pub provider_combinations: std::collections::BTreeMap<String, Vec<String>>,
+    pub network_concurrency: usize,
+    pub glass_intensity: i32,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -60,11 +62,14 @@ impl Default for Preferences {
             update_channel: "Stable".into(),
             filters: Default::default(),
             provider_combinations: Default::default(),
+            network_concurrency: 4,
+            glass_intensity: 55,
         }
     }
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
+        if !(1..=4).contains(&self.network_concurrency) || !(0..=100).contains(&self.glass_intensity) {return Err("Choose 1–4 provider requests and 0–100 percent glass intensity".into());}
         if self.provider_combinations.len() > 32 {
             return Err("Save at most 32 provider combinations".into());
         }
@@ -151,6 +156,7 @@ pub fn isolated_run() -> bool {
                 | "--startup-smoke"
                 | "--browsing-smoke"
                 | "--library-smoke"
+                | "--settings-smoke"
         )
     })
 }
@@ -709,6 +715,14 @@ fn metadata_permitted(provider: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn network_and_glass_preferences_roundtrip_and_reject_out_of_range_values() {
+        let mut p=Preferences {network_concurrency:2,glass_intensity:0,..Default::default()};
+        p.validate().unwrap();
+        let restored:Preferences=serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(restored.network_concurrency,2);assert_eq!(restored.glass_intensity,0);
+        p.glass_intensity=101;assert!(p.validate().is_err());p.glass_intensity=50;p.network_concurrency=5;assert!(p.validate().is_err());
+    }
     #[test]
     fn aggregate_collection_limit_rejects_an_individually_valid_extra_collection() {
         let mut db = Connection::open_in_memory().unwrap();

@@ -59,6 +59,8 @@ jobs:
   native:
     if: github.event_name != 'workflow_dispatch' || !inputs.refresh_json_lock
     needs: format
+    env:
+      YASOMI_SOURCE_COMMIT: ${{ github.sha }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -183,6 +185,14 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: desktop
         run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --library-smoke --no-system-fonts --snapshot docs/screenshots/ci-library.png
+      - name: Native settings, diagnostics and licenses (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode settings-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-settings.png
+      - name: Native settings, diagnostics and licenses (Linux X11)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --settings-smoke --no-system-fonts --snapshot docs/screenshots/ci-settings.png
       - name: Opt-in live native workflow (Windows)
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.live_smoke
         working-directory: desktop
@@ -212,6 +222,7 @@ jobs:
             desktop/docs/screenshots/ci-startup-policy.png
             desktop/docs/screenshots/ci-browsing*.png
             desktop/docs/screenshots/ci-library*.png
+            desktop/docs/screenshots/ci-settings*
             desktop/docs/screenshots/accessibility-settings.png
             desktop/docs/benchmarks/ci-*.json
             desktop/target/release/provenance.json

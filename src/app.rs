@@ -53,6 +53,7 @@ struct Context {
     presentation_slots: Arc<tokio::sync::Semaphore>,
     startup: Arc<crate::startup::Gate>,
     preference_writes: Arc<Mutex<()>>,
+    preference_revision: Arc<AtomicU64>,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -256,12 +257,19 @@ impl Context {
             return;
         }
         let context = self.clone();
+        let revision=self.preference_revision.fetch_add(1,Ordering::SeqCst)+1;
         self.runtime.spawn_blocking(move || {
             let _write = context.preference_writes.lock().unwrap();
             let preferences = context.preferences.lock().unwrap().clone();
-            if let Err(error) = storage::save_preferences(&preferences) {
-                context.status(error);
-            }
+            let result=storage::save_preferences(&preferences);
+            drop(_write);
+            let _=context.ui.clone().upgrade_in_event_loop(move |ui| {
+                if context.preference_revision.load(Ordering::SeqCst)!=revision {return;}
+                match result {
+                    Ok(())=>{ui.set_preference_write_failed(false);ui.set_preference_save_status("Preferences saved.".into());}
+                    Err(error)=>{ui.set_preference_write_failed(true);ui.set_preference_save_status(format!("Preferences were not saved; edited values apply only to this session. {error}").into());}
+                }
+            });
         });
     }
     fn provider_cards(&self) {
@@ -663,6 +671,7 @@ impl Context {
         self.media.lock().unwrap().clear();
         *self.current_query.lock().unwrap() = query.clone();
         let preferences = self.preferences.lock().unwrap().clone();
+        let private=private || preferences.private;
         let selected = self.selected.lock().unwrap().clone();
         let providers = self
             .providers
@@ -726,6 +735,7 @@ impl Context {
         let generation = self.generation.load(Ordering::SeqCst);
         let query = self.current_query.lock().unwrap().clone();
         let cancel = self.cancellation.lock().unwrap().clone();
+        let weight=12/self.preferences.lock().unwrap().network_concurrency.clamp(1,4) as u32;
         let mut browser = self.browser.lock().unwrap();
         let safe_only = browser.safe_only;
         let excluded_tags = browser.excluded_tags.clone();
@@ -745,7 +755,7 @@ impl Context {
             let cancel = cancel.clone();
             self.runtime.spawn(async move {
                 let result = async {
-                    let _permit=tokio::select! { biased; _=cancel.cancelled()=>return Err("Cancelled".into()), p=context.search_slots.acquire()=>p.map_err(|e|e.to_string())? };
+                    let _permit=tokio::select! { biased; _=cancel.cancelled()=>return Err("Cancelled".into()), p=context.search_slots.clone().acquire_many_owned(weight)=>p.map_err(|e|e.to_string())? };
                     if std::env::args().any(|a|a=="--browsing-smoke") {
                         assert_eq!(query,"committed fixture");
                         assert!(safe_only);
@@ -1009,7 +1019,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         generation: Arc::default(),
         next_pages: Arc::default(),
         browser: Arc::default(),
-        search_slots: Arc::new(tokio::sync::Semaphore::new(4)),
+        search_slots: Arc::new(tokio::sync::Semaphore::new(12)),
         viewer: Arc::default(),
         viewer_post: Arc::default(),
         viewer_revision: Arc::default(),
@@ -1037,6 +1047,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         presentation_slots: Arc::new(tokio::sync::Semaphore::new(1)),
         startup: Arc::default(),
         preference_writes: Arc::default(),
+        preference_revision: Arc::default(),
     };
     let account_manager = crate::accounts::Manager::bind(
         &ui,
@@ -1057,6 +1068,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     context.hydrate_preferences();
+    ui.set_license_text(format!("Yasomi: GPL-3.0-or-later. Slint distribution uses GPLv3. Dependency SBOM and notices accompany release bundles.\n\n{}\n\nNoto Sans font: SIL Open Font License 1.1\n{}",include_str!("../LICENSE"),include_str!("../assets/fonts/OFL.txt")).into());
+    let ctx=context.clone();
+    ui.on_export_diagnostics(move || {
+        if !ctx.require_preferences() {return;}
+        let p=ctx.preferences.lock().unwrap().clone();let worker=ctx.clone();
+        ctx.runtime.spawn_blocking(move||match crate::diagnostics::export(&p) {
+            Ok(path)=>{let _=worker.ui.upgrade_in_event_loop(move |ui| {ui.set_diagnostics_path(path.to_string_lossy().to_string().into());ui.set_diagnostics_status("Diagnostics exported. No queries, source URLs, account labels or credentials were included.".into());});}
+            Err(error)=>{let _=worker.ui.upgrade_in_event_loop(move |ui|ui.set_diagnostics_status(format!("Could not export diagnostics: {error}").into()));}
+        });
+    });
     let ctx = context.clone();
     ui.on_retry_preferences(move || ctx.hydrate_preferences());
     let ctx = context.clone();
@@ -1419,7 +1440,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         if let Some(ui) = ctx.ui.upgrade() {
-            let mut preferences = ctx.preferences.lock().unwrap();
+            let mut preferences = ctx.preferences.lock().unwrap().clone();
             let cache_changed = preferences.media_cache_mb != ui.get_media_cache_mb()
                 || preferences.media_cache_ttl != ui.get_media_cache_ttl();
             preferences.private = ui.get_private_mode();
@@ -1444,7 +1465,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             preferences.media_cache_mb = ui.get_media_cache_mb();
             preferences.media_cache_ttl = ui.get_media_cache_ttl();
             preferences.update_channel = ui.get_update_channel().to_string();
+            preferences.network_concurrency=ui.get_network_concurrency().max(1) as usize;
+            preferences.glass_intensity=ui.get_glass_intensity();
             if let Err(error) = preferences.validate() {
+                ctx.preference_revision.fetch_add(1,Ordering::SeqCst);
+                ui.set_preference_write_failed(true);
+                ui.set_preference_save_status(format!("Settings were not applied: {error}").into());
                 ctx.status(error);
                 return;
             }
@@ -1454,8 +1480,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     preferences.media_cache_ttl as u64,
                 );
                 ctx.thumbnails.lock().unwrap().clear();
+                ctx.pending_thumbnails.lock().unwrap().clear();
             }
-            drop(preferences);
+            *ctx.preferences.lock().unwrap()=preferences;
             ctx.persist_preferences();
         }
     });
@@ -1520,6 +1547,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_clear_cache(move || {
         let _ = yasomi_engine::api::clear_media_cache();
         ctx.thumbnails.lock().unwrap().clear();
+        ctx.pending_thumbnails.lock().unwrap().clear();
         ctx.status("Public thumbnail cache cleared. Visible images may be loaded again.");
         ctx.render(ctx.generation.load(Ordering::SeqCst));
     });
@@ -1597,6 +1625,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_restore_backup(move || {
+        if !ctx.require_preferences() || !ctx.startup.begin_restore() {return;}
+        ctx.suggestion_revision.fetch_add(1,Ordering::SeqCst);
+        if let Some(ui)=ctx.ui.upgrade() {
+            ui.set_preferences_ready(false);
+            ui.set_search_suggestions(ModelRc::default());
+            ui.set_status("Merging library and saved policy; search, settings and accounts are temporarily locked.".into());
+        }
         let path = ctx
             .ui
             .upgrade()
@@ -1604,7 +1639,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_default();
         let ctx = ctx.clone();
         ctx.clone().runtime.spawn(async move {
+            let worker=ctx.clone();
             let result = tokio::task::spawn_blocking(move || {
+                let _write=worker.preference_writes.lock().unwrap();
                 if path.trim().is_empty() {
                     return Err("Enter the backup file path before merging".into());
                 }
@@ -1614,15 +1651,22 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 file.take(5 * 1024 * 1024 + 1)
                     .read_to_string(&mut raw)
                     .map_err(|_| "Backup is not readable UTF-8 metadata")?;
-                storage::restore_backup(&raw)
+                let preferences=storage::restore_backup(&raw)?;
+                *worker.preferences.lock().unwrap()=preferences.clone();
+                worker.preference_revision.fetch_add(1,Ordering::SeqCst);
+                Ok::<_,String>(preferences)
             })
             .await;
             match result {
                 Ok(Ok(preferences)) => {
-                    *ctx.preferences.lock().unwrap() = preferences.clone();
+                    let ready=ctx.clone();
                     let _ = ctx
                         .ui
-                        .upgrade_in_event_loop(move |ui| apply_preferences(&ui, &preferences));
+                        .upgrade_in_event_loop(move |ui| {
+                            apply_preferences(&ui,&preferences);
+                            ready.startup.ready();ui.set_preferences_ready(true);
+                            ui.set_preference_write_failed(false);ui.set_preference_save_status("Restored preferences saved.".into());
+                        });
                     if let Ok(Ok(items)) =
                         tokio::task::spawn_blocking(|| storage::favorites("")).await
                     {
@@ -1634,8 +1678,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "Backup merged. Existing media and account credentials were preserved.",
                     );
                 }
-                Ok(Err(e)) => ctx.status(e),
-                Err(_) => ctx.status("Backup worker stopped"),
+                other => {
+                    ctx.startup.ready();
+                    let _=ctx.ui.upgrade_in_event_loop(|ui|ui.set_preferences_ready(true));
+                    match other {Ok(Err(e))=>ctx.status(e),_=>ctx.status("Backup worker stopped; existing saved policy remains active.")}
+                }
             }
         });
     });
@@ -1913,6 +1960,50 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let presentation_timer = slint::Timer::default();
     let browsing_timer = slint::Timer::default();
     let library_timer = slint::Timer::default();
+    let settings_timer=slint::Timer::default();
+    if std::env::args().any(|a|a=="--settings-smoke") {
+        let ctx=context.clone();let started=std::time::Instant::now();let phase=std::cell::Cell::new(0u8);
+        settings_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move|| {
+            let Some(ui)=ctx.ui.upgrade() else {return;};
+            assert!(started.elapsed()<Duration::from_secs(20),"Settings fixture phase {}: {}",phase.get(),ui.get_preference_save_status());
+            if !ctx.startup.is_ready() {return;}
+            match phase.get() {
+                0=>{
+                    ui.invoke_navigate(6);ui.set_network_concurrency(2);ui.set_glass_intensity(0);ui.set_blocklist("sensitive fixture tags".into());ui.invoke_save_settings();
+                    assert_eq!(ctx.preferences.lock().unwrap().network_concurrency,2);assert_eq!(ctx.preferences.lock().unwrap().glass_intensity,0);
+                    ui.set_glass_intensity(101);ui.invoke_save_settings();assert_eq!(ctx.preferences.lock().unwrap().glass_intensity,0);assert!(ui.get_preference_write_failed());
+                    ui.set_glass_intensity(0);ui.invoke_save_settings();phase.set(1);
+                }
+                1 if !ui.get_preference_write_failed() && ui.get_preference_save_status()=="Preferences saved."=>{ui.invoke_export_diagnostics();phase.set(2);}
+                2 if !ui.get_diagnostics_path().is_empty()=>{
+                    let path=ui.get_diagnostics_path().to_string();let worker=ctx.clone();phase.set(3);
+                    ctx.runtime.spawn_blocking(move|| {
+                        let persisted=storage::preferences().unwrap();assert_eq!(persisted.network_concurrency,2);assert_eq!(persisted.glass_intensity,0);
+                        let raw=std::fs::read_to_string(path).unwrap();assert!(!raw.contains("sensitive fixture tags"));
+                        let report:serde_json::Value=serde_json::from_str(&raw).unwrap();assert_eq!(report["active_session_settings"]["provider_concurrency"],2);
+                        if let Some(path)=snapshot_argument() {std::fs::write(path.with_extension("diagnostics.json"),raw).unwrap();}
+                        worker.status("Settings diagnostic fixture verified.");
+                    });
+                }
+                3 if ui.get_status()=="Settings diagnostic fixture verified."=>{ui.set_show_licenses(true);phase.set(4);}
+                4=>{
+                    assert!(ui.get_license_text().contains("GNU GENERAL PUBLIC LICENSE"));assert!(ui.get_license_text().contains("OPEN FONT LICENSE"));
+                    ui.window().set_size(slint::LogicalSize::new(900.,720.));
+                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path.with_extension("licenses.png")).expect("licenses snapshot");}
+                    ui.set_show_licenses(false);ui.set_show_shortcuts(true);phase.set(5);
+                }
+                5=>{
+                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path.with_extension("shortcuts.png")).expect("shortcut help snapshot");}
+                    ui.set_show_shortcuts(false);ui.invoke_navigate(0);phase.set(6);
+                }
+                6=>{
+                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).expect("zero-intensity opaque panels snapshot");}
+                    let _=ui.hide();let _=slint::quit_event_loop();
+                }
+                _=>{}
+            }
+        });
+    }
     if std::env::args().any(|a| a == "--library-smoke") {
         let ctx = context.clone();
         let started = std::time::Instant::now();
@@ -2075,7 +2166,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     ui.set_status("Synthetic paging proof: late source retained; retry preserved peers; previous/next pages use committed criteria.".into());
                     phase.set(6);
                 }
-            } else if phase.get()==6 && !ctx.display_order.lock().unwrap().is_empty() {
+            } else if phase.get()==6 && !ctx.display_order.lock().unwrap().is_empty() && !ctx.thumbnails.lock().unwrap().is_empty() {
+                ui.invoke_clear_cache();assert!(ctx.thumbnails.lock().unwrap().is_empty());phase.set(8);
+            } else if phase.get()==8 && !ctx.thumbnails.lock().unwrap().is_empty() && ui.get_media_cards().iter().any(|c|c.thumbnail.size().width>0) {
                 if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).expect("browsing fixture snapshot");}
                 ui.set_show_metadata_filters(true);
                 phase.set(7);
@@ -2483,6 +2576,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(live_timer);
     drop(browsing_timer);
     drop(library_timer);
+    drop(settings_timer);
     drop(animation_timer);
     context.clipboard.shutdown();
     let args: Vec<_> = std::env::args().collect();
@@ -2576,6 +2670,8 @@ fn parse_accent(value: &str) -> Option<slint::Color> {
     ))
 }
 fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
+    ui.set_network_concurrency(p.network_concurrency as i32);
+    ui.set_glass_intensity(p.glass_intensity);
     ui.set_combination_names(ModelRc::new(VecModel::from(
         p.provider_combinations
             .keys()

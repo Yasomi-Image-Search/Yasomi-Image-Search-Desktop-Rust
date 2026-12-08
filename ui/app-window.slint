@@ -27,6 +27,16 @@ export component AppWindow inherits Window {
     in-out property <string> status: "Loading saved privacy and provider preferences…";
     in-out property <bool> preferences-ready: false;
     in-out property <bool> preferences-failed: false;
+    in-out property <bool> preference-write-failed:false;
+    in-out property <string> preference-save-status;
+    in-out property <int> network-concurrency:4;
+    in-out property <int> glass-intensity <=> Theme.glass-intensity;
+    in-out property <string> diagnostics-status;
+    in-out property <string> diagnostics-path;
+    callback export-diagnostics;
+    in-out property <bool> show-licenses:false;
+    in-out property <bool> show-shortcuts:false;
+    in-out property <string> license-text;
     changed preferences-ready => {Theme.ready = root.preferences-ready;}
     callback retry-preferences;
     callback open-data-directory;
@@ -226,6 +236,7 @@ export component AppWindow inherits Window {
                 Action {label:"Open local data folder";require-ready:false;activated=>{root.open-data-directory();}}
             }
             Text { text: root.status; color: Theme.muted; font-size: 13px; wrap: word-wrap; min-height: 32px; }
+            if root.preference-write-failed : Text {text:root.preference-save-status;color:Theme.focus;wrap:word-wrap;font-size:12px;}
             if page == 0 : GlassPanel {
                 height: 122px;
                 HorizontalLayout {
@@ -470,6 +481,12 @@ export component AppWindow inherits Window {
                 CheckBox {enabled:root.preferences-ready; text: "Performance Mode · opaque panels and reduced motion"; checked <=> root.performance-mode; toggled => { root.save-settings(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Reduced motion"; checked <=> root.reduced-motion; toggled => { root.save-settings(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Light appearance"; checked <=> root.light-theme; toggled => { root.save-settings(); } }
+                Text {text:"Glass approximation in AMOLED mode · opaque in Light or Performance Mode";color:Theme.muted;wrap:word-wrap;}
+                HorizontalLayout {
+                    Action {label:"Less glass";activated=>{root.glass-intensity=max(0,root.glass-intensity-10);root.save-settings();}}
+                    Text {text:root.glass-intensity+"%";color:Theme.text;vertical-alignment:center;}
+                    Action {label:"More glass";activated=>{root.glass-intensity=min(100,root.glass-intensity+10);root.save-settings();}}
+                }
                 HorizontalLayout {
                     LineEdit {enabled:root.preferences-ready; text <=> root.custom-accent; placeholder-text: "Accent #RRGGBB"; }
                     Action { label: "Apply accent"; activated => { root.apply-appearance(); root.save-settings(); } }
@@ -482,7 +499,14 @@ export component AppWindow inherits Window {
                 }
                 LineEdit {enabled:root.preferences-ready; text <=> root.blocklist; placeholder-text: "Blocked tags, separated by commas"; accepted => { root.save-settings(); } }
                 Action { label: "Save content preferences"; activated => { root.save-settings(); } }
-                Text { text: "Downloads · concurrency changes apply after restarting the app"; color: Theme.muted; }
+                Text {text:"Network · concurrency applies to newly requested provider pages";color:Theme.muted;wrap:word-wrap;}
+                HorizontalLayout {
+                    Action {label:"Fewer requests";activated=>{root.network-concurrency=max(1,root.network-concurrency-1);root.save-settings();}}
+                    Text {text:root.network-concurrency;color:Theme.text;vertical-alignment:center;}
+                    Action {label:"More requests";activated=>{root.network-concurrency=min(4,root.network-concurrency+1);root.save-settings();}}
+                }
+                Text {text:"The shared engine enforces 8s connection, 25s provider and 40s media request timeouts plus provider cooldowns. Custom timeout/proxy controls are unavailable in this client.";color:Theme.muted;wrap:word-wrap;font-size:11px;}
+                Text { text: "Downloads · concurrency applies to new transfers; existing transfers finish normally"; color: Theme.muted;wrap:word-wrap; }
                 LineEdit {enabled:root.preferences-ready; text <=> root.download-directory; placeholder-text: "Download directory (blank uses system Downloads/Yasomi)"; }
                 LineEdit {enabled:root.preferences-ready; text <=> root.filename-template; placeholder-text: "Filename template: {provider}, {id}, {title}"; }
                 HorizontalLayout {
@@ -521,6 +545,13 @@ export component AppWindow inherits Window {
                     Action {label:"Release packages";activated=>{root.open-releases();}}
                 }
                 Text {text:root.update-status;color:Theme.muted;wrap:word-wrap;}
+                HorizontalLayout {
+                    Action {label:"Export diagnostics";activated=>{root.export-diagnostics();}}
+                    Action {label:"Licenses";activated=>{root.show-licenses=true;}}
+                    Action {label:"Keyboard help";activated=>{root.show-shortcuts=true;}}
+                }
+                Text {text:root.diagnostics-status;color:Theme.muted;wrap:word-wrap;}
+                if root.diagnostics-path != "" : Text {text:root.diagnostics-path;color:Theme.muted;wrap:word-wrap;font-size:11px;}
                 if update-notes != "" : ScrollView {max-height:180px;Text {text:root.update-notes;color:Theme.text;wrap:word-wrap;}}
                 Text { text: "Renderer: GPU (FemtoVG), with CPU fallback.\nFor CPU-only rendering, launch with SLINT_BACKEND=winit-software.\nNo telemetry. No Yasomi account. Credentials are never exported.\nGPL-3.0-or-later · Slint GPLv3 · Engine protocol 1"; color: Theme.muted; wrap: word-wrap; font-size: 13px; }
                 Rectangle { vertical-stretch: 1; }
@@ -564,6 +595,19 @@ export component AppWindow inherits Window {
                 Action { label: "Download ↓"; activated => { root.download(); } }
                 if animation-available : Action { label: root.animation-playing ? "Pause" : "Play"; activated => { root.animation-playing = !root.animation-playing; } }
             }
+        }
+    }
+    if root.show-licenses : Rectangle {background:Theme.background;
+        VerticalLayout {padding:24px;spacing:12px;
+            HorizontalLayout {Text {text:"Licenses and attribution";color:Theme.text;font-size:22px;}Action {label:"Close licenses";require-ready:false;activated=>{root.show-licenses=false;}}}
+            ScrollView {Text {text:root.license-text;color:Theme.text;wrap:word-wrap;font-size:13px;}}
+        }
+    }
+    if root.show-shortcuts : Rectangle {background:Theme.background;
+        VerticalLayout {padding:24px;spacing:12px;
+            HorizontalLayout {Text {text:"Keyboard help";color:Theme.text;font-size:22px;}Action {label:"Close help";require-ready:false;activated=>{root.show-shortcuts=false;}}}
+            Text {text:"Tab / Shift+Tab · move keyboard focus\nEnter / Space · activate a focused action or media/source card\nEnter in the search field · submit the search\nUse the viewer's Previous / Next, zoom and full-screen controls with keyboard focus.";color:Theme.text;wrap:word-wrap;}
+            Rectangle {vertical-stretch:1;}
         }
     }
 }

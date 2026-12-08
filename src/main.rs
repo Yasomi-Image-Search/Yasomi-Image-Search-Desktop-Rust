@@ -10,6 +10,7 @@ mod browsing;
 mod clipboard;
 mod colors;
 mod downloads;
+mod diagnostics;
 mod filter_controls;
 mod fonts;
 mod layout;

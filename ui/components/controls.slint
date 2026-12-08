@@ -29,5 +29,5 @@ export component Action inherits Rectangle {
 }
 export component GlassPanel inherits Rectangle {
     border-radius: 18px; border-width: 1px; border-color: Theme.border;
-    background: Theme.performance || Theme.light ? Theme.surface : @linear-gradient(120deg, #21172b, #101014);
+    background: Theme.performance || Theme.light || Theme.glass-intensity == 0 ? Theme.surface : @linear-gradient(120deg, #21172b.with-alpha(0.35+0.65*Theme.glass-intensity/100), Theme.surface.with-alpha(0.8+0.2*Theme.glass-intensity/100));
 }
