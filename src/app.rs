@@ -85,26 +85,54 @@ impl Thumbnail {
 
 impl Context {
     fn copy_image(&self) {
-        if !self.require_preferences() {return;}
-        let index=*self.viewer.lock().unwrap();
-        let Some(media)=self.media.lock().unwrap().get(index).cloned() else {return;};
-        if !crate::downloads::download_permitted(&media) {self.status("This provider and license do not permit copying image bytes.");return;}
-        let Some(url)=crate::post_images::urls(&media).get(*self.viewer_post.lock().unwrap()).cloned() else {return;};
-        let Ok(permit)=self.clipboard_slots.clone().try_acquire_owned() else {self.status("An image copy is already in progress.");return;};
-        let ctx=self.clone();let cancel=self.viewer_cancellation.lock().unwrap().clone();
+        if !self.require_preferences() {
+            return;
+        }
+        let index = *self.viewer.lock().unwrap();
+        let Some(media) = self.media.lock().unwrap().get(index).cloned() else {
+            return;
+        };
+        if !crate::downloads::download_permitted(&media) {
+            self.status("This provider and license do not permit copying image bytes.");
+            return;
+        }
+        let Some(url) = crate::post_images::urls(&media)
+            .get(*self.viewer_post.lock().unwrap())
+            .cloned()
+        else {
+            return;
+        };
+        let Ok(permit) = self.clipboard_slots.clone().try_acquire_owned() else {
+            self.status("An image copy is already in progress.");
+            return;
+        };
+        let ctx = self.clone();
+        let cancel = self.viewer_cancellation.lock().unwrap().clone();
         self.runtime.spawn(async move {
-            let _permit=permit;
-            let result=async {
-                let (width,height,pixels)=if std::env::args().any(|a|a=="--library-smoke") {
-                    (2,2,vec![255u8;16])
+            let _permit = permit;
+            let result = async {
+                let (width, height, pixels) = if std::env::args().any(|a| a == "--library-smoke") {
+                    (2, 2, vec![255u8; 16])
                 } else {
-                    let bytes=fetch_bounded(&url,32*1024*1024,&cancel).await?;
-                    tokio::task::spawn_blocking(move||decode_scaled(&bytes,2400,2400)).await.map_err(|e|e.to_string())??
+                    let bytes = fetch_bounded(&url, 32 * 1024 * 1024, &cancel).await?;
+                    tokio::task::spawn_blocking(move || decode_scaled(&bytes, 2400, 2400))
+                        .await
+                        .map_err(|e| e.to_string())??
                 };
-                if cancel.is_cancelled() {return Err("Image copy cancelled".into());}
-                ctx.clipboard.image(width as usize,height as usize,pixels).await
-            }.await;
-            match result {Ok(())=>ctx.status("Image copied to clipboard (static, maximum 2400 pixels per side)."),Err(error)=>ctx.status(format!("Clipboard unavailable: {error}"))}
+                if cancel.is_cancelled() {
+                    return Err("Image copy cancelled".into());
+                }
+                ctx.clipboard
+                    .image(width as usize, height as usize, pixels)
+                    .await
+            }
+            .await;
+            match result {
+                Ok(()) => {
+                    ctx.status("Image copied to clipboard (static, maximum 2400 pixels per side).")
+                }
+                Err(error) => ctx.status(format!("Clipboard unavailable: {error}")),
+            }
         });
     }
     fn suggest_history(&self) {
@@ -803,7 +831,9 @@ impl Context {
             ui.set_animation_playing(true);
             ui.set_post_image_count(post_urls.len() as i32);
             ui.set_post_image_index(0);
-            ui.set_copy_image_allowed(crate::downloads::download_permitted(&media) && !post_urls.is_empty());
+            ui.set_copy_image_allowed(
+                crate::downloads::download_permitted(&media) && !post_urls.is_empty(),
+            );
             ui.set_viewer_group_count(group.as_ref().map(|g| g.sources.len() as i32).unwrap_or(1));
             ui.set_viewer_group_label(
                 if group.as_ref().is_some_and(|g| g.visually_similar) {
@@ -1381,8 +1411,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_download(move || download(&ctx));
-    let ctx=context.clone();
-    ui.on_copy_image(move ||ctx.copy_image());
+    let ctx = context.clone();
+    ui.on_copy_image(move || ctx.copy_image());
     let ctx = context.clone();
     ui.on_save_settings(move || {
         if !ctx.require_preferences() {
