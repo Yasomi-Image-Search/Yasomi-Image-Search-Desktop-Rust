@@ -69,6 +69,11 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
+        let registered=yasomi_engine::providers::registry();
+        for ids in [&self.pinned,&self.hidden,&self.disabled,&self.order,&self.favorite_providers] {
+            let mut seen=std::collections::HashSet::new();
+            if ids.len()>registered.len() || ids.iter().any(|id|!seen.insert(id) || !registered.iter().any(|p|p.id==id.as_str())) {return Err("Provider preferences must contain unique registered provider IDs".into());}
+        }
         if !(1..=4).contains(&self.network_concurrency)
             || !(0..=100).contains(&self.glass_intensity)
         {
@@ -213,25 +218,28 @@ pub struct CollectionCardData {
     pub count: i64,
     pub cover: Option<Media>,
 }
-pub fn collection_page(page: usize) -> Result<(Vec<CollectionCardData>, bool), String> {
-    collection_page_from(&connection()?, page)
+pub fn collection_page(page: usize, filter:&str) -> Result<(Vec<CollectionCardData>, bool), String> {
+    collection_page_from(&connection()?, page, filter)
 }
 fn collection_page_from(
     db: &Connection,
     page: usize,
+    filter:&str,
 ) -> Result<(Vec<CollectionCardData>, bool), String> {
+    if filter.len()>512 {return Err("Collection name filter exceeds 512 bytes".into());}
     let offset = page
         .checked_mul(12)
         .and_then(|n| i64::try_from(n).ok())
         .ok_or("Collection page is too large")?;
     let mut statement = db
-        .prepare("SELECT name FROM collections ORDER BY name LIMIT 13 OFFSET ?1")
+        .prepare("SELECT name FROM collections ORDER BY name")
         .map_err(|e| e.to_string())?;
     let mut names = statement
-        .query_map([offset], |r| r.get::<_, String>(0))
+        .query_map([], |r| r.get::<_, String>(0))
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .into_iter().filter(|name|name.to_lowercase().contains(&filter.to_lowercase())).skip(offset as usize).take(13).collect::<Vec<_>>();
     let more = names.len() > 12;
     names.truncate(12);
     use rusqlite::OptionalExtension;
@@ -244,7 +252,7 @@ fn collection_page_from(
                 |r| r.get::<_, i64>(0),
             )
             .map_err(|e| e.to_string())?;
-        let cover=db.query_row("SELECT i.media FROM collection_items i LEFT JOIN collection_covers c ON c.collection=i.collection AND c.key=i.key WHERE i.collection=?1 ORDER BY c.key IS NULL,i.key LIMIT 1",[&name],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?.map(|raw|serde_json::from_str::<Media>(&raw).map_err(|e|e.to_string())).transpose()?;
+        let cover=db.query_row("SELECT i.media FROM collection_items i LEFT JOIN collection_covers c ON c.collection=i.collection AND c.key=i.key WHERE i.collection=?1 ORDER BY c.key IS NULL,i.key LIMIT 1",[&name],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?.map(|raw|serde_json::from_str::<Media>(&raw).map(crate::public_media::for_display).map_err(|e|e.to_string())).transpose()?;
         cards.push(CollectionCardData { name, count, cover });
     }
     Ok((cards, more))
@@ -275,7 +283,7 @@ pub fn add_to_collection(name: &str, media: &Media) -> Result<(), String> {
     tx.commit().map_err(|e| e.to_string())
 }
 
-pub fn collection_media(name: &str) -> Result<Vec<Media>, String> {
+pub fn collection_media(name: &str,filter:&str) -> Result<Vec<Media>, String> {
     let db = connection()?;
     let mut stmt = db
         .prepare("SELECT media FROM collection_items WHERE collection=?1 ORDER BY key")
@@ -283,9 +291,16 @@ pub fn collection_media(name: &str) -> Result<Vec<Media>, String> {
     stmt.query_map([name], |r| r.get::<_, String>(0))
         .map_err(|e| e.to_string())?
         .map(|row| {
-            serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+            serde_json::from_str::<Media>(&row.map_err(|e| e.to_string())?).map(crate::public_media::for_display).map_err(|e| e.to_string())
         })
-        .collect()
+        .collect::<Result<Vec<_>,String>>().map(|items|items.into_iter().filter(|m|crate::public_media::matches(m,filter)).collect())
+}
+pub fn remove_from_collection(name:&str,key:&str) -> Result<(),String> {
+    remove_from_collection_in(&connection()?,name,key)
+}
+fn remove_from_collection_in(db:&Connection,name:&str,key:&str)->Result<(),String> {
+    let changed=db.execute("DELETE FROM collection_items WHERE collection=?1 AND key=?2",params![name,key]).map_err(|e|e.to_string())?;
+    if changed==0 {return Err("This item is no longer in the selected collection".into());}Ok(())
 }
 
 pub fn rename_collection(old: &str, new: &str) -> Result<(), String> {
@@ -335,15 +350,15 @@ pub fn local_summary(downloads: bool) -> Result<String, String> {
 pub fn favorites(filter: &str) -> Result<Vec<Media>, String> {
     let db = connection()?;
     let mut statement = db
-        .prepare("SELECT media FROM favorites WHERE instr(lower(media),lower(?1)) > 0 ORDER BY key")
+        .prepare("SELECT media FROM favorites ORDER BY key")
         .map_err(|e| e.to_string())?;
     statement
-        .query_map([filter], |row| row.get::<_, String>(0))
+        .query_map([], |row| row.get::<_, String>(0))
         .map_err(|e| e.to_string())?
         .map(|value| {
-            serde_json::from_str(&value.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+            serde_json::from_str::<Media>(&value.map_err(|e| e.to_string())?).map(crate::public_media::for_display).map_err(|e| e.to_string())
         })
-        .collect()
+        .collect::<Result<Vec<_>,String>>().map(|items|items.into_iter().filter(|m|crate::public_media::matches(m,filter)).collect())
 }
 
 pub fn toggle_favorite(media: &Media) -> Result<bool, String> {
@@ -827,6 +842,27 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn collection_name_search_and_item_removal_keep_covers_valid() {
+        let db=Connection::open_in_memory().unwrap();migrate(&db).unwrap();
+        db.execute("INSERT INTO collections(name) VALUES('Élodie gallery')",[]).unwrap();
+        let first=public_media("first");let second=public_media("second");
+        insert_media(&db,Some("Élodie gallery"),&first).unwrap();insert_media(&db,Some("Élodie gallery"),&second).unwrap();
+        set_cover_in(&db,"Élodie gallery",&first.key()).unwrap();
+        assert!(collection_page_from(&db,0,"missing").unwrap().0.is_empty());
+        let cards=collection_page_from(&db,0,"élodie").unwrap().0;assert_eq!(cards.len(),1);assert_eq!(cards[0].cover.as_ref().unwrap().key(),first.key());
+        remove_from_collection_in(&db,"Élodie gallery",&first.key()).unwrap();
+        let cards=collection_page_from(&db,0,"").unwrap().0;assert_eq!(cards[0].count,1);assert_eq!(cards[0].cover.as_ref().unwrap().attribution,second.attribution);
+        assert_eq!(db.query_row("SELECT count(*) FROM collection_covers",[],|r|r.get::<_,usize>(0)).unwrap(),0);
+        assert!(remove_from_collection_in(&db,"Élodie gallery",&first.key()).is_err());
+        assert!(collection_page_from(&db,0,&"x".repeat(513)).is_err());
+    }
+    #[test]
+    fn provider_preferences_reject_unknown_and_duplicate_ids() {
+        let mut p=Preferences::default();p.hidden=vec!["nasa".into()];p.validate().unwrap();
+        p.hidden.push("nasa".into());assert!(p.validate().is_err());
+        p.hidden=vec!["unknown-provider".into()];assert!(p.validate().is_err());
+    }
     fn backup_with(media: Media) -> String {
         serde_json::to_string(&Backup {
             format_version: 2,
@@ -866,7 +902,7 @@ mod tests {
         assert!(restore_into(&mut db, &rejected).is_err());
         assert_eq!(export_from(&db).unwrap(), before);
         assert_eq!(
-            collection_page_from(&db, 0).unwrap().0[0]
+            collection_page_from(&db, 0, "").unwrap().0[0]
                 .cover
                 .as_ref()
                 .unwrap()
@@ -944,7 +980,7 @@ mod tests {
         assert!(set_cover_in(&db, "Gallery", "met:not-a-member").is_err());
         set_cover_in(&db, "Gallery", "met:two").unwrap();
         assert_eq!(
-            collection_page_from(&db, 0).unwrap().0[0]
+            collection_page_from(&db, 0, "").unwrap().0[0]
                 .cover
                 .as_ref()
                 .unwrap()
@@ -970,7 +1006,7 @@ mod tests {
         migrate(&restored).unwrap();
         restore_into(&mut restored, &backup).unwrap();
         assert_eq!(
-            collection_page_from(&restored, 0).unwrap().0[0]
+            collection_page_from(&restored, 0, "").unwrap().0[0]
                 .cover
                 .as_ref()
                 .unwrap()
@@ -980,7 +1016,7 @@ mod tests {
         set_cover_in(&restored, "Renamed", "met:one").unwrap();
         restore_into(&mut restored, &backup).unwrap();
         assert_eq!(
-            collection_page_from(&restored, 0).unwrap().0[0]
+            collection_page_from(&restored, 0, "").unwrap().0[0]
                 .cover
                 .as_ref()
                 .unwrap()
@@ -1021,10 +1057,10 @@ mod tests {
             )
             .unwrap();
         }
-        let (first, more) = collection_page_from(&db, 0).unwrap();
+        let (first, more) = collection_page_from(&db, 0, "").unwrap();
         assert_eq!(first.len(), 12);
         assert!(more);
-        let (last, more) = collection_page_from(&db, 1).unwrap();
+        let (last, more) = collection_page_from(&db, 1, "").unwrap();
         assert_eq!(last.len(), 2);
         assert!(!more);
     }

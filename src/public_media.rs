@@ -133,8 +133,35 @@ pub fn validate(media: &Media) -> Result<(), String> {
     Ok(())
 }
 
+/// Keep unsafe legacy rows removable without exposing their URLs or metadata.
+/// This is only an in-memory UI projection; the stored row is never rewritten.
+pub fn for_display(media: Media) -> Media {
+    if validate(&media).is_ok() {return media;}
+    Media {provider:media.provider,id:media.id,title:format!("Unsupported saved metadata · {}",media.title.chars().take(160).collect::<String>()),source_url:String::new(),..Default::default()}
+}
+pub fn matches(media:&Media,query:&str) -> bool {
+    let query=query.trim().to_lowercase();if query.is_empty() {return true;}
+    let direct=[Some(media.id.as_str()),Some(media.provider.as_str()),Some(media.title.as_str()),media.author.as_deref(),media.license.as_deref(),media.attribution.as_deref(),Some(media.source_url.as_str())];
+    if direct.into_iter().flatten().any(|text|text.to_lowercase().contains(&query)) {return true;}
+    for key in ["description","published_at"] {
+        if media.extra.get(key).and_then(Value::as_str).is_some_and(|text|text.to_lowercase().contains(&query)) {return true;}
+    }
+    if media.extra.get("tags").and_then(Value::as_array).is_some_and(|tags|tags.iter().filter_map(Value::as_str).any(|tag|tag.to_lowercase().contains(&query))) {return true;}
+    media.extra.get("metadata").and_then(Value::as_object).is_some_and(|fields| {
+        ["artwork_date","publisher_center","creation_date","posted_by"].iter().filter_map(|key|fields.get(*key).and_then(Value::as_str)).any(|text|text.to_lowercase().contains(&query))
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unsafe_legacy_projection_is_removable_without_network_or_secret_payloads() {
+        let mut media=legacy();media.preview_url=Some("https://example.org/private?access_token=PRIVATE_SECRET".into());media.extra.insert("access_token".into(),"PRIVATE_SECRET".into());
+        let key=media.key();let display=super::for_display(media);
+        assert_eq!(display.key(),key);assert!(display.source_url.is_empty());assert!(display.preview_url.is_none());assert!(display.original_url.is_none());assert!(!display.download_allowed);
+        assert!(!serde_json::to_string(&display).unwrap().contains("PRIVATE_SECRET"));assert!(!super::matches(&display,"PRIVATE_SECRET"));
+        let mut valid=legacy();valid.author=Some("Élodie".into());assert!(super::matches(&valid,"élodie"));assert!(!super::matches(&valid,"author"));
+    }
     use super::*;
     fn legacy() -> Media {
         Media {

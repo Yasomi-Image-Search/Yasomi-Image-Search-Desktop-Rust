@@ -1,7 +1,7 @@
 import { LineEdit, TextEdit, ScrollView, ListView, VerticalBox, HorizontalBox, CheckBox, ComboBox, Palette } from "std-widgets.slint";
 import { Theme } from "design/theme.slint";
 import { Action, GlassPanel } from "components/controls.slint";
-export struct ProviderCard { id: string, name: string, category: string, status: string, usable: bool }
+export struct ProviderCard { id: string, badge:string, name: string, category: string, status: string, usable: bool }
 export struct MediaCard { index: int, title: string, subtitle: string, thumbnail: image, favorite: bool, px: float, py: float, card-width: float, card-height: float }
 export struct ProviderRow { cards: [ProviderCard] }
 export struct MediaRow { cards: [MediaCard] }
@@ -96,6 +96,9 @@ export component AppWindow inherits Window {
     in-out property <int> browse-index:0;
     in-out property <bool> show-source-pages:false;
     in-out property <bool> show-search-options:false;
+    in property <int> enabled-provider-count;
+    in-out property <string> hybrid-group:"All usable sources";
+    callback apply-hybrid-group;
     in-out property <bool> show-provider-options:false;
     callback browse-provider(string,string);
     in property <[string]> combination-names;
@@ -146,6 +149,9 @@ export component AppWindow inherits Window {
     callback use-history(string);
     in-out property <string> category: "All sources";
     in-out property <string> viewer-title;
+    in-out property <string> viewer-key;
+    in-out property <bool> viewer-source-available:false;
+    in-out property <bool> viewer-download-allowed:false;
     in-out property <string> viewer-detail;
     in-out property <image> viewer-image;
     in-out property <float> zoom: 1;
@@ -194,6 +200,9 @@ export component AppWindow inherits Window {
     callback open-collection(string);
     callback add-to-collection(string);
     callback rename-collection(string,string);
+    callback remove-collection-item(string);
+    in-out property <string> collection-filter;
+    callback filter-collections;
     in property <[CollectionCard]> collection-cards;
     in-out property <int> collection-page:0;
     in-out property <bool> collection-more:false;
@@ -270,9 +279,9 @@ export component AppWindow inherits Window {
                     Action { label: "Explore Hybrid  →"; primary: true; min-width: 170px; activated => { root.navigate(1); } }
                 }
             }
-            if page == 1 || (page == 7 && search-enabled) || page == 2 : HorizontalLayout {
+            if page == 1 || (page == 7 && search-enabled) || page == 2 || page == 8 : HorizontalLayout {
                 spacing: 10px; height: 44px;
-                LineEdit {enabled:root.preferences-ready; text <=> root.query; placeholder-text: page == 2 ? "Filter favorites…" : "Search images, artists, ideas…"; accepted => { root.search(); } }
+                LineEdit {enabled:root.preferences-ready; text <=> root.query; placeholder-text: page == 2 || page == 8 ? "Filter saved title, creator, tags…" : "Search images, artists, ideas…"; accepted => { root.search(); } }
                 Action { label: root.busy ? "Searching…" : "Search  →"; primary: true; activated => { root.search(); } }
             }
             if (page == 1 || (page == 7 && root.search-enabled)) && !root.private-mode && root.search-suggestions.length > 0 : ScrollView {height:36px;content-height:34px;content-width:root.search-suggestions.length * 180px;
@@ -306,7 +315,12 @@ export component AppWindow inherits Window {
                             border-color: provider-focus.has-focus ? Theme.focus : Theme.border;
                             VerticalLayout {
                                 padding: 16px; spacing: 8px;
-                                Text { text: item.name; color: Theme.text; font-size: 17px; font-weight: 600; }
+                                HorizontalLayout {spacing:8px;
+                                    Rectangle {width:38px;height:30px;border-radius:8px;background:Theme.primary;
+                                        Text {text:item.badge;color:Theme.primary-text;horizontal-alignment:center;vertical-alignment:center;font-size:11px;font-weight:700;}
+                                    }
+                                    Text { text: item.name; color: Theme.text; font-size: 17px; font-weight: 600;overflow:elide; }
+                                }
                                 Text { text: item.category; color: Theme.muted; font-size: 11px; }
                                 Text { text: item.status + "   →"; color: Theme.light ? #5b21b6 : (item.usable ? #a78bfa : Theme.muted); font-size: 11px; }
                             }
@@ -321,11 +335,16 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if page == 1 || page == 2 || (page == 7 && search-enabled) || page == 8 : VerticalLayout {spacing: 5px;vertical-stretch:root.show-metadata-filters?1:0;
+            if page == 1 || page == 2 || (page == 7 && search-enabled) || page == 8 : VerticalLayout {spacing: 5px;vertical-stretch:root.show-metadata-filters || root.show-search-options?1:0;
                 HorizontalLayout {
-                    Action {label:root.show-search-options?"Hide options":"Search options";activated=>{root.show-search-options=!root.show-search-options;}}
+                    Action {label:root.show-search-options?"Hide options":"Search options";activated=>{root.show-search-options=!root.show-search-options;root.show-metadata-filters=false;}}
                     if page == 1 || page == 7 : Action {label:root.show-source-pages?"Hide source pages":"Source pages / retry";activated=>{root.show-source-pages=!root.show-source-pages;}}
-                    Action {label:root.show-metadata-filters?"Close filters":(root.metadata-filters-active?"Filters · active":"Metadata filters");activated=>{root.show-metadata-filters=!root.show-metadata-filters;}}
+                    Action {label:root.show-metadata-filters?"Close filters":(root.metadata-filters-active?"Filters · active":"Metadata filters");activated=>{root.show-metadata-filters=!root.show-metadata-filters;root.show-search-options=false;}}
+                }
+                if root.page == 1 && root.show-search-options : HorizontalLayout {
+                    ComboBox {enabled:root.preferences-ready;accessible-label:"Hybrid provider category";model:["All usable sources","Inspiration","Illustrations","GIFs","Community","Wallpapers","Photography","Open media"];current-value <=> root.hybrid-group;}
+                    Action {label:"Apply group";activated=>{root.apply-hybrid-group();}}
+                    Text {text:root.enabled-provider-count+" enabled · next Search";color:Theme.muted;vertical-alignment:center;overflow:elide;}
                 }
                 if root.page == 1 && root.show-search-options : HorizontalLayout {
                     ComboBox {enabled:root.preferences-ready;accessible-label:"Saved provider combinations";model:root.combination-names;selected(value)=>{root.combination-name=value;}}
@@ -386,7 +405,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if (page == 1 || page == 2 || page == 7 || page == 8) && !root.show-metadata-filters : results-scroll := ScrollView {
+            if (page == 1 || page == 2 || page == 7 || page == 8) && !root.show-metadata-filters && !root.show-search-options : results-scroll := ScrollView {
                 content-height: max(self.visible-height, root.grid-height * 1px);
                 content-width: max(self.visible-width,root.grid-content-width*1px);
                 changed content-x => {root.grid-left=-self.content-x/1px;root.reflow();}
@@ -424,7 +443,7 @@ export component AppWindow inherits Window {
                             media-focus := FocusScope { key-pressed(event) => { if root.preferences-ready && (event.text == "\n" || event.text == " ") { root.view(item.index); return accept; } return reject; } }
                     }
             }
-            if (page == 1 || (page == 7 && search-enabled)) && !root.show-metadata-filters : Action { label: "Load next pages · one page per source"; enabled: root.can-load-more && !root.busy; activated => { root.load-more(); } }
+            if (page == 1 || (page == 7 && search-enabled)) && !root.show-metadata-filters && !root.show-search-options : Action { label: "Load next pages · one page per source"; enabled: root.can-load-more && !root.busy; activated => { root.load-more(); } }
             if page == 3 : VerticalLayout {
                 HorizontalLayout {
                     LineEdit {enabled:root.preferences-ready; text <=> root.collection-name; placeholder-text: "Collection name"; }
@@ -436,6 +455,7 @@ export component AppWindow inherits Window {
                     Action { label: "Rename"; activated => { root.rename-collection(root.collection-name,root.new-collection-name); } }
                 }
                 Text { text: "Save inspiration locally. Collections and favorites stay on this device."; color: Theme.muted; wrap: word-wrap; }
+                LineEdit {enabled:root.preferences-ready;text <=> root.collection-filter;placeholder-text:"Find collections by name…";accessible-label:"Find collections by name";edited=>{root.filter-collections();}}
                 ListView {for card in root.collection-cards : GlassPanel {height:128px;
                     HorizontalLayout {padding:10px;spacing:10px;
                         Image {source:card.cover;image-fit:contain;width:96px;}
@@ -613,13 +633,14 @@ export component AppWindow inherits Window {
                 Action { label: "Next →"; activated => { root.next-media(1); } }
             }
             HorizontalLayout {
-                Action { label: "Source ↗"; activated => { root.open-source(); } }
-                Action { label: "Copy source"; activated => { root.copy-source(); } }
-                Action { label: "Copy image URL"; activated => { root.copy-image-url(); } }
+                Action { label: "Source ↗";enabled:root.viewer-source-available; activated => { root.open-source(); } }
+                Action { label: "Copy source";enabled:root.viewer-source-available; activated => { root.copy-source(); } }
+                Action { label: "Copy image URL";enabled:root.post-image-count>0; activated => { root.copy-image-url(); } }
                 Action {label:"Copy image";enabled:root.copy-image-allowed;activated=>{root.copy-image();}}
-                Action { label: "Download ↓"; activated => { root.download(); } }
+                Action { label: "Download ↓";enabled:root.viewer-download-allowed; activated => { root.download(); } }
                 if animation-available : Action { label: root.animation-playing ? "Pause" : "Play"; activated => { root.animation-playing = !root.animation-playing; } }
             }
+            if root.page == 8 : Action {label:"Remove from this collection";activated=>{root.remove-collection-item(root.viewer-key);}}
         }
     }
     }

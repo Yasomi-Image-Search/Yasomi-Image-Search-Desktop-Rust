@@ -32,6 +32,8 @@ struct Context {
     viewer_cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
     suggestion_revision: Arc<AtomicU64>,
     collection_revision: Arc<AtomicU64>,
+    collection_filter: Arc<Mutex<String>>,
+    active_collection: Arc<Mutex<String>>,
     collection_cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
     clipboard: Arc<crate::clipboard::Service>,
     clipboard_slots: Arc<tokio::sync::Semaphore>,
@@ -106,6 +108,7 @@ impl Context {
         self.viewer_cancellation.lock().unwrap().cancel();
         *self.playback.lock().unwrap() = None;
         ui.set_show_viewer(false);
+        ui.set_viewer_key("".into());
         ui.set_zoom(1.);
     }
     fn copy_image(&self) {
@@ -304,6 +307,7 @@ impl Context {
     fn provider_cards_now(&self, ui: &AppWindow) {
         let context = self;
         let p = context.preferences.lock().unwrap().clone();
+        ui.set_enabled_provider_count(context.providers.iter().filter(|v|v.search && !p.disabled.contains(&v.id)).count() as i32);
         let category = ui.get_category();
         let mut providers: Vec<_> = context
             .providers
@@ -328,11 +332,12 @@ impl Context {
             .into_iter()
             .map(|v| ProviderCard {
                 id: v.id.clone().into(),
+                badge:v.id.chars().take(3).collect::<String>().to_uppercase().into(),
                 name: format!(
                     "{}{}{}",
-                    if p.pinned.contains(&v.id) { "⌖ " } else { "" },
+                    if p.pinned.contains(&v.id) { "Pinned · " } else { "" },
                     if p.favorite_providers.contains(&v.id) {
-                        "♥ "
+                        "Saved · "
                     } else {
                         ""
                     },
@@ -364,6 +369,25 @@ impl Context {
         let _ = self
             .ui
             .upgrade_in_event_loop(move |ui| ui.set_status(text.into()));
+    }
+    fn load_collection(&self,name:String,filter:String) {
+        if !self.require_preferences() {return;}
+        let generation=self.generation.fetch_add(1,Ordering::SeqCst)+1;
+        {let mut cancel=self.cancellation.lock().unwrap();cancel.cancel();*cancel=yasomi_engine::CancellationToken::new();}
+        self.pending_thumbnails.lock().unwrap().clear();
+        self.media.lock().unwrap().clear();*self.active_collection.lock().unwrap()=name.clone();*self.current_query.lock().unwrap()=filter.clone();
+        if let Some(ui)=self.ui.upgrade() {self.close_viewer(&ui);ui.set_page(8);ui.set_heading(name.clone().into());ui.set_query(filter.clone().into());ui.set_can_load_more(false);ui.set_media_cards(ModelRc::default());ui.set_status("Reading this collection's public metadata…".into());}
+        let ctx=self.clone();
+        self.runtime.spawn(async move {
+            let result=tokio::task::spawn_blocking(move|| {
+                if std::env::args().any(|a|a=="--library-smoke") {std::thread::sleep(Duration::from_millis(200));}
+                storage::collection_media(&name,&filter)
+            }).await;
+            let _=ctx.ui.clone().upgrade_in_event_loop(move |ui| {
+                if ctx.generation.load(Ordering::SeqCst)!=generation {return;}
+                match result {Ok(Ok(media))=>{*ctx.media.lock().unwrap()=media;ctx.render(generation);ui.set_status("Filtered saved metadata on this device. No provider request was made.".into());},_=>ui.set_status("Could not read the collection. Stored data was preserved.".into())}
+            });
+        });
     }
 
     fn render(&self, generation: u64) {
@@ -711,6 +735,7 @@ impl Context {
             .map(|p| (p.id.clone(), 1))
             .collect::<Vec<_>>();
         *self.browser.lock().unwrap() = crate::browsing::Browser::new(
+            query.clone(),
             safe_only,
             preferences
                 .blocklist
@@ -757,7 +782,6 @@ impl Context {
     }
     fn request_pages(&self, pages: Vec<(String, u32)>) {
         let generation = self.generation.load(Ordering::SeqCst);
-        let query = self.current_query.lock().unwrap().clone();
         let cancel = self.cancellation.lock().unwrap().clone();
         let weight = 12
             / self
@@ -767,6 +791,7 @@ impl Context {
                 .network_concurrency
                 .clamp(1, 4) as u32;
         let mut browser = self.browser.lock().unwrap();
+        let query = browser.query.clone();
         let safe_only = browser.safe_only;
         let excluded_tags = browser.excluded_tags.clone();
         let requests = pages
@@ -900,6 +925,9 @@ impl Context {
                     break;
                 }
             }
+            ui.set_viewer_key(media.key().into());
+            ui.set_viewer_source_available(!media.source_url.is_empty());
+            ui.set_viewer_download_allowed(crate::downloads::download_permitted(&media));
             ui.set_viewer_title(media.title.into());
             ui.set_viewer_detail(
                 format!(
@@ -1066,6 +1094,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         viewer_cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
         suggestion_revision: Arc::default(),
         collection_revision: Arc::default(),
+        collection_filter: Arc::default(),
+        active_collection: Arc::default(),
         collection_cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
         clipboard: crate::clipboard::Service::new(),
         clipboard_slots: Arc::new(tokio::sync::Semaphore::new(1)),
@@ -1253,8 +1283,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = context.clone();
     ui.on_search(move || {
         if let Some(ui) = ctx.ui.upgrade() {
+            ui.set_show_search_options(false);ui.set_show_metadata_filters(false);
             if ui.get_page() == 2 {
                 load_favorites(&ctx, ui.get_query().to_string());
+            } else if ui.get_page()==8 {
+                let name=ctx.active_collection.lock().unwrap().clone();ctx.load_collection(name,ui.get_query().to_string());
             } else {
                 ctx.search(
                     ui.get_query().to_string(),
@@ -1369,6 +1402,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ctx.status(format!(
             "Provider combination {name}: {action}. Changes apply to the next submitted search."
         ));
+    });
+    let ctx=context.clone();
+    ui.on_apply_hybrid_group(move || {
+        if !ctx.require_preferences() {return;}
+        let Some(ui)=ctx.ui.upgrade() else {return;};let group=ui.get_hybrid_group().to_string();
+        if !["All usable sources","Inspiration","Illustrations","GIFs","Community","Wallpapers","Photography","Open media"].contains(&group.as_str()) {ctx.status("Choose a registered provider category.");return;}
+        let usable=ctx.providers.iter().filter(|p|p.search && (group=="All usable sources" || p.category==group)).map(|p|p.id.clone()).collect::<Vec<_>>();
+        let mut p=ctx.preferences.lock().unwrap();p.disabled.retain(|id|!ctx.providers.iter().any(|v|v.id==*id && v.search));p.disabled.extend(ctx.providers.iter().filter(|v|v.search && !usable.contains(&v.id)).map(|v|v.id.clone()));drop(p);
+        ctx.persist_preferences();ctx.provider_cards();
+        ctx.status(if usable.is_empty() {format!("{group} has no usable native search provider. Its sources remain available from the source directory in their documented access modes.")} else {format!("{} native providers in {group} enabled for the next submitted search.",usable.len())});
     });
     let ctx = context.clone();
     ui.on_view(move |index| ctx.view(index.max(0) as usize));
@@ -1866,6 +1909,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
     });
+    let ctx=context.clone();
+    ui.on_filter_collections(move || {
+        if !ctx.require_preferences() {return;}
+        if let Some(ui)=ctx.ui.upgrade() {*ctx.collection_filter.lock().unwrap()=ui.get_collection_filter().to_string();refresh_collection_cards(&ctx,0);}
+    });
     let ctx = context.clone();
     ui.on_set_collection_cover(move || {
         if !ctx.require_preferences() {
@@ -1897,21 +1945,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_open_collection(move |name| {
-        let ctx = ctx.clone();
-        ctx.clone()
-            .runtime
-            .spawn_blocking(move || match storage::collection_media(&name) {
-                Ok(media) => {
-                    *ctx.media.lock().unwrap() = media;
-                    let title = name.to_string();
-                    let _ = ctx.ui.upgrade_in_event_loop(move |ui| {
-                        ui.set_page(8);
-                        ui.set_heading(title.into());
-                    });
-                    ctx.render(ctx.generation.load(Ordering::SeqCst));
-                }
-                Err(error) => ctx.status(error),
-            });
+        ctx.load_collection(name.to_string(),String::new());
+    });
+    let ctx=context.clone();
+    ui.on_remove_collection_item(move |key| {
+        if !ctx.require_preferences() {return;}
+        let Some(ui)=ctx.ui.upgrade() else {return;};if ui.get_page()!=8 {return;}
+        let name=ctx.active_collection.lock().unwrap().clone();let filter=ui.get_query().to_string();let worker=ctx.clone();let generation=ctx.generation.load(Ordering::SeqCst);ctx.close_viewer(&ui);
+        ctx.runtime.spawn_blocking(move||match storage::remove_from_collection(&name,&key) {Ok(())=>{let _=worker.ui.clone().upgrade_in_event_loop(move|ui|{if worker.generation.load(Ordering::SeqCst)==generation && ui.get_page()==8 {worker.load_collection(name,filter);}});},Err(error)=>worker.status(error)});
     });
     let ctx = context.clone();
     ui.on_add_to_collection(move |name| {
@@ -2372,6 +2413,29 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     ui.invoke_rename_collection("Fixture gallery".into(),"Renamed cover".into());phase.set(13);
                 }
                 13 if ui.get_collection_cards().row_data(0).is_some_and(|c|c.name=="Renamed cover" && c.cover.size().width>0)=>{
+                    ui.set_collection_filter("missing name".into());ui.invoke_filter_collections();phase.set(16);
+                }
+                16 if ui.get_collection_cards().row_count()==0=>{
+                    ui.set_collection_filter("renamed".into());ui.invoke_filter_collections();phase.set(17);
+                }
+                17 if ui.get_collection_cards().row_count()==1=>{
+                    ui.invoke_open_collection("Renamed cover".into());ui.invoke_navigate(0);changed_at.set(Some(std::time::Instant::now()));phase.set(18);
+                }
+                18 if changed_at.get().is_some_and(|at|at.elapsed()>Duration::from_millis(400))=>{
+                    assert_eq!(ui.get_page(),0,"stale collection read reopened after navigation");
+                    ui.invoke_open_collection("Renamed cover".into());phase.set(19);
+                }
+                19 if ui.get_page()==8 && ctx.media.lock().unwrap().len()==1=>{
+                    ui.set_query("missing item".into());ui.invoke_search();phase.set(20);
+                }
+                20 if ui.get_page()==8 && ctx.media.lock().unwrap().is_empty() && ui.get_status().contains("saved")=>{
+                    ui.set_query("synthetic".into());ui.invoke_search();phase.set(21);
+                }
+                21 if ctx.media.lock().unwrap().len()==1=>{
+                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path.with_extension("collection-search.png")).expect("collection search snapshot");}
+                    let key=ctx.media.lock().unwrap()[0].key();ui.invoke_remove_collection_item(key.into());phase.set(22);
+                }
+                22 if ctx.media.lock().unwrap().is_empty() && ui.get_status().contains("saved")=>{
                     let _=ui.hide();let _=slint::quit_event_loop();
                 }
                 _=>{}
@@ -2389,6 +2453,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if !ctx.startup.is_ready() {return;}
             if phase.get()==0 {
                 ui.invoke_navigate(1);
+                ui.set_hybrid_group("GIFs".into());ui.invoke_apply_hybrid_group();assert_eq!(ui.get_enabled_provider_count(),0);
+                ui.set_hybrid_group("Open media".into());ui.invoke_apply_hybrid_group();assert!(ui.get_enabled_provider_count()>0);
                 let mut p=ctx.preferences.lock().unwrap();
                 p.disabled=ctx.providers.iter().filter(|s| !["openverse","wikimedia","nasa","artic"].contains(&s.id.as_str())).map(|s|s.id.clone()).collect();
                 p.blocklist="fixtureblocked".into();
@@ -3046,8 +3112,9 @@ fn refresh_collection_cards(context: &Context, page: usize) {
         *previous = cancel.clone();
     }
     let ctx = context.clone();
+    let filter=context.collection_filter.lock().unwrap().clone();
     context.runtime.spawn(async move {
-        let data=tokio::task::spawn_blocking(move||storage::collection_page(page)).await;
+        let data=tokio::task::spawn_blocking(move||storage::collection_page(page,&filter)).await;
         let Ok(Ok((cards,more)))=data else {ctx.status("Could not load collection covers. Existing data was preserved.");return;};
         if ctx.collection_revision.load(Ordering::SeqCst)!=revision || cancel.is_cancelled() {return;}
         let model=cards.iter().map(|card|(card.name.clone(),format!("{} images{}",card.count,card.cover.as_ref().map(|m|format!(" · {} · {} · {}",m.provider,m.author.as_deref().unwrap_or("Creator not supplied"),m.license.as_deref().unwrap_or("License unknown"))).unwrap_or_default()))).collect::<Vec<_>>();
@@ -3088,6 +3155,10 @@ fn download(context: &Context) {
     let Some(mut media) = context.media.lock().unwrap().get(index).cloned() else {
         return;
     };
+    if !crate::downloads::download_permitted(&media) || media.original_url.is_none() {
+        context.status("This image has no permitted downloadable original.");
+        return;
+    }
     if let Some(url) = crate::post_images::urls(&media)
         .get(*context.viewer_post.lock().unwrap())
         .cloned()

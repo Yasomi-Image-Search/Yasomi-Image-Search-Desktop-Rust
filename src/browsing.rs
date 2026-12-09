@@ -17,14 +17,16 @@ pub struct Window {
 }
 #[derive(Default)]
 pub struct Browser {
+    pub query: String,
     pub windows: BTreeMap<String, Window>,
     pub safe_only: bool,
     pub excluded_tags: Vec<String>,
     epoch: u64,
 }
 impl Browser {
-    pub fn new(safe_only: bool, excluded_tags: Vec<String>) -> Self {
+    pub fn new(query: String, safe_only: bool, excluded_tags: Vec<String>) -> Self {
         Self {
+            query,
             safe_only,
             excluded_tags,
             ..Default::default()

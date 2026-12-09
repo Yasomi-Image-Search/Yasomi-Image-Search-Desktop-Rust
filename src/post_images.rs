@@ -10,7 +10,7 @@ pub fn urls(media: &Media) -> Vec<String> {
     // The pinned Met adapter preserves its documented additionalImages array.
     // Other providers have no normalized multi-image contract yet.
     if media.provider == "met"
-        && crate::downloads::download_permitted(media)
+        && media.license.as_deref().is_some_and(yasomi_engine::providers::reusable_license)
         && let Some(additional) = media
             .extra
             .get("metadata")
@@ -46,7 +46,10 @@ mod tests {
         assert_eq!(urls(&media).len(), 1);
         media.provider = "met".into();
         media.download_allowed = false;
+        assert_eq!(urls(&media).len(), 2);
+        media.license=Some("All rights reserved".into());
         assert_eq!(urls(&media).len(), 1);
+        media.license=Some("CC0-1.0".into());
         media.download_allowed = true;
         media.extra.insert("metadata".into(),serde_json::json!({"additional_images":(0..100).map(|n|format!("https://images.metmuseum.org/{n}.jpg")).collect::<Vec<_>>()}));
         assert_eq!(urls(&media).len(), 33);
