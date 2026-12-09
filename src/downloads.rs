@@ -126,7 +126,12 @@ impl Queue {
             let mut jobs = self.jobs.lock().unwrap();
             if jobs.iter().filter(|j| active(j)).count() >= 32 {
                 drop(jobs);
-                let _ = self.ui.upgrade_in_event_loop(|ui| ui.set_status("Download queue is full. Finish or cancel a transfer before retrying.".into()));
+                let _ = self.ui.upgrade_in_event_loop(|ui| {
+                    ui.set_status(
+                        "Download queue is full. Finish or cancel a transfer before retrying."
+                            .into(),
+                    )
+                });
                 return;
             }
             let Some(job) = jobs.iter_mut().find(|j| j.id == index) else {

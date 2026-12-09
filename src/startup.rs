@@ -17,7 +17,9 @@ impl Gate {
         self.state.load(Ordering::SeqCst) == 2
     }
     pub fn begin_restore(&self) -> bool {
-        self.state.compare_exchange(2, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+        self.state
+            .compare_exchange(2, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
     }
     pub fn ready(&self) {
         self.state.store(2, Ordering::SeqCst);

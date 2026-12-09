@@ -1,11 +1,19 @@
 use crate::storage::Preferences;
 
 pub fn report(p: &Preferences) -> serde_json::Value {
-    let engine = include_str!("../Cargo.toml").lines().find(|line|line.starts_with("yasomi-engine ="))
-        .and_then(|line|line.split("rev = \"").nth(1)).and_then(|tail|tail.split('"').next())
-        .filter(|rev|rev.len()==40 && rev.chars().all(|c|c.is_ascii_hexdigit())).unwrap_or("unavailable");
-    let renderer=std::env::var("SLINT_BACKEND").unwrap_or_default();
-    let renderer=match renderer.as_str() {"winit-software"=>"winit-software","winit-femtovg"=>"winit-femtovg",_=>"platform default or custom"};
+    let engine = include_str!("../Cargo.toml")
+        .lines()
+        .find(|line| line.starts_with("yasomi-engine ="))
+        .and_then(|line| line.split("rev = \"").nth(1))
+        .and_then(|tail| tail.split('"').next())
+        .filter(|rev| rev.len() == 40 && rev.chars().all(|c| c.is_ascii_hexdigit()))
+        .unwrap_or("unavailable");
+    let renderer = std::env::var("SLINT_BACKEND").unwrap_or_default();
+    let renderer = match renderer.as_str() {
+        "winit-software" => "winit-software",
+        "winit-femtovg" => "winit-femtovg",
+        _ => "platform default or custom",
+    };
     serde_json::json!({
         "format_version":1,
         "application_version":env!("CARGO_PKG_VERSION"),
@@ -19,14 +27,26 @@ pub fn report(p: &Preferences) -> serde_json::Value {
         "excluded":"queries, source URLs, filesystem paths, account labels, credentials and authentication-service trust"
     })
 }
-pub fn export(p:&Preferences) -> Result<std::path::PathBuf,String> {
-    let folder=crate::storage::data_dir()?;
-    std::fs::create_dir_all(&folder).map_err(|e|e.to_string())?;
-    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
-    let path=folder.join(format!("yasomi-diagnostics-{nonce}.json"));
-    let mut file=std::fs::OpenOptions::new().create_new(true).write(true).open(&path).map_err(|e|e.to_string())?;
+pub fn export(p: &Preferences) -> Result<std::path::PathBuf, String> {
+    let folder = crate::storage::data_dir()?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let path = folder.join(format!("yasomi-diagnostics-{nonce}.json"));
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
     use std::io::Write;
-    file.write_all(serde_json::to_string_pretty(&report(p)).map_err(|e|e.to_string())?.as_bytes()).map_err(|e|e.to_string())?;
+    file.write_all(
+        serde_json::to_string_pretty(&report(p))
+            .map_err(|e| e.to_string())?
+            .as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(path)
 }
 #[cfg(test)]
@@ -34,10 +54,18 @@ mod tests {
     use super::*;
     #[test]
     fn exported_diagnostics_exclude_user_content_and_trust_configuration() {
-        let p=Preferences {auth_service:"https://private-auth.example.org".into(),blocklist:"sensitive query".into(),download_directory:"private user directory".into(),..Default::default()};
-        let value=report(&p);let raw=value.to_string();
-        for secret in [&p.auth_service,&p.blocklist,&p.download_directory] {assert!(!raw.contains(secret));}
-        assert_eq!(value["engine_revision"].as_str().unwrap().len(),40);
-        assert_eq!(value["active_session_settings"]["provider_concurrency"],4);
+        let p = Preferences {
+            auth_service: "https://private-auth.example.org".into(),
+            blocklist: "sensitive query".into(),
+            download_directory: "private user directory".into(),
+            ..Default::default()
+        };
+        let value = report(&p);
+        let raw = value.to_string();
+        for secret in [&p.auth_service, &p.blocklist, &p.download_directory] {
+            assert!(!raw.contains(secret));
+        }
+        assert_eq!(value["engine_revision"].as_str().unwrap().len(), 40);
+        assert_eq!(value["active_session_settings"]["provider_concurrency"], 4);
     }
 }

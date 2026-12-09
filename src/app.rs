@@ -257,7 +257,7 @@ impl Context {
             return;
         }
         let context = self.clone();
-        let revision=self.preference_revision.fetch_add(1,Ordering::SeqCst)+1;
+        let revision = self.preference_revision.fetch_add(1, Ordering::SeqCst) + 1;
         self.runtime.spawn_blocking(move || {
             let _write = context.preference_writes.lock().unwrap();
             let preferences = context.preferences.lock().unwrap().clone();
@@ -671,7 +671,7 @@ impl Context {
         self.media.lock().unwrap().clear();
         *self.current_query.lock().unwrap() = query.clone();
         let preferences = self.preferences.lock().unwrap().clone();
-        let private=private || preferences.private;
+        let private = private || preferences.private;
         let selected = self.selected.lock().unwrap().clone();
         let providers = self
             .providers
@@ -735,7 +735,13 @@ impl Context {
         let generation = self.generation.load(Ordering::SeqCst);
         let query = self.current_query.lock().unwrap().clone();
         let cancel = self.cancellation.lock().unwrap().clone();
-        let weight=12/self.preferences.lock().unwrap().network_concurrency.clamp(1,4) as u32;
+        let weight = 12
+            / self
+                .preferences
+                .lock()
+                .unwrap()
+                .network_concurrency
+                .clamp(1, 4) as u32;
         let mut browser = self.browser.lock().unwrap();
         let safe_only = browser.safe_only;
         let excluded_tags = browser.excluded_tags.clone();
@@ -1069,7 +1075,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     context.hydrate_preferences();
     ui.set_license_text(format!("Yasomi: GPL-3.0-or-later. Slint distribution uses GPLv3. Dependency SBOM and notices accompany release bundles.\n\n{}\n\nNoto Sans font: SIL Open Font License 1.1\n{}",include_str!("../LICENSE"),include_str!("../assets/fonts/OFL.txt")).into());
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_export_diagnostics(move || {
         if !ctx.require_preferences() {return;}
         let p=ctx.preferences.lock().unwrap().clone();let worker=ctx.clone();
@@ -1465,10 +1471,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             preferences.media_cache_mb = ui.get_media_cache_mb();
             preferences.media_cache_ttl = ui.get_media_cache_ttl();
             preferences.update_channel = ui.get_update_channel().to_string();
-            preferences.network_concurrency=ui.get_network_concurrency().max(1) as usize;
-            preferences.glass_intensity=ui.get_glass_intensity();
+            preferences.network_concurrency = ui.get_network_concurrency().max(1) as usize;
+            preferences.glass_intensity = ui.get_glass_intensity();
             if let Err(error) = preferences.validate() {
-                ctx.preference_revision.fetch_add(1,Ordering::SeqCst);
+                ctx.preference_revision.fetch_add(1, Ordering::SeqCst);
                 ui.set_preference_write_failed(true);
                 ui.set_preference_save_status(format!("Settings were not applied: {error}").into());
                 ctx.status(error);
@@ -1482,7 +1488,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ctx.thumbnails.lock().unwrap().clear();
                 ctx.pending_thumbnails.lock().unwrap().clear();
             }
-            *ctx.preferences.lock().unwrap()=preferences;
+            *ctx.preferences.lock().unwrap() = preferences;
             ctx.persist_preferences();
         }
     });
@@ -1960,49 +1966,109 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let presentation_timer = slint::Timer::default();
     let browsing_timer = slint::Timer::default();
     let library_timer = slint::Timer::default();
-    let settings_timer=slint::Timer::default();
-    if std::env::args().any(|a|a=="--settings-smoke") {
-        let ctx=context.clone();let started=std::time::Instant::now();let phase=std::cell::Cell::new(0u8);
-        settings_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move|| {
-            let Some(ui)=ctx.ui.upgrade() else {return;};
-            assert!(started.elapsed()<Duration::from_secs(20),"Settings fixture phase {}: {}",phase.get(),ui.get_preference_save_status());
-            if !ctx.startup.is_ready() {return;}
-            match phase.get() {
-                0=>{
-                    ui.invoke_navigate(6);ui.set_network_concurrency(2);ui.set_glass_intensity(0);ui.set_blocklist("sensitive fixture tags".into());ui.invoke_save_settings();
-                    assert_eq!(ctx.preferences.lock().unwrap().network_concurrency,2);assert_eq!(ctx.preferences.lock().unwrap().glass_intensity,0);
-                    ui.set_glass_intensity(101);ui.invoke_save_settings();assert_eq!(ctx.preferences.lock().unwrap().glass_intensity,0);assert!(ui.get_preference_write_failed());
-                    ui.set_glass_intensity(0);ui.invoke_save_settings();phase.set(1);
+    let settings_timer = slint::Timer::default();
+    if std::env::args().any(|a| a == "--settings-smoke") {
+        let ctx = context.clone();
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        settings_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "Settings fixture phase {}: {}",
+                    phase.get(),
+                    ui.get_preference_save_status()
+                );
+                if !ctx.startup.is_ready() {
+                    return;
                 }
-                1 if !ui.get_preference_write_failed() && ui.get_preference_save_status()=="Preferences saved."=>{ui.invoke_export_diagnostics();phase.set(2);}
-                2 if !ui.get_diagnostics_path().is_empty()=>{
-                    let path=ui.get_diagnostics_path().to_string();let worker=ctx.clone();phase.set(3);
-                    ctx.runtime.spawn_blocking(move|| {
-                        let persisted=storage::preferences().unwrap();assert_eq!(persisted.network_concurrency,2);assert_eq!(persisted.glass_intensity,0);
-                        let raw=std::fs::read_to_string(path).unwrap();assert!(!raw.contains("sensitive fixture tags"));
-                        let report:serde_json::Value=serde_json::from_str(&raw).unwrap();assert_eq!(report["active_session_settings"]["provider_concurrency"],2);
-                        if let Some(path)=snapshot_argument() {std::fs::write(path.with_extension("diagnostics.json"),raw).unwrap();}
-                        worker.status("Settings diagnostic fixture verified.");
-                    });
+                match phase.get() {
+                    0 => {
+                        ui.invoke_navigate(6);
+                        ui.set_network_concurrency(2);
+                        ui.set_glass_intensity(0);
+                        ui.set_blocklist("sensitive fixture tags".into());
+                        ui.invoke_save_settings();
+                        assert_eq!(ctx.preferences.lock().unwrap().network_concurrency, 2);
+                        assert_eq!(ctx.preferences.lock().unwrap().glass_intensity, 0);
+                        ui.set_glass_intensity(101);
+                        ui.invoke_save_settings();
+                        assert_eq!(ctx.preferences.lock().unwrap().glass_intensity, 0);
+                        assert!(ui.get_preference_write_failed());
+                        ui.set_glass_intensity(0);
+                        ui.invoke_save_settings();
+                        phase.set(1);
+                    }
+                    1 if !ui.get_preference_write_failed()
+                        && ui.get_preference_save_status() == "Preferences saved." =>
+                    {
+                        ui.invoke_export_diagnostics();
+                        phase.set(2);
+                    }
+                    2 if !ui.get_diagnostics_path().is_empty() => {
+                        let path = ui.get_diagnostics_path().to_string();
+                        let worker = ctx.clone();
+                        phase.set(3);
+                        ctx.runtime.spawn_blocking(move || {
+                            let persisted = storage::preferences().unwrap();
+                            assert_eq!(persisted.network_concurrency, 2);
+                            assert_eq!(persisted.glass_intensity, 0);
+                            let raw = std::fs::read_to_string(path).unwrap();
+                            assert!(!raw.contains("sensitive fixture tags"));
+                            let report: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                            assert_eq!(
+                                report["active_session_settings"]["provider_concurrency"],
+                                2
+                            );
+                            if let Some(path) = snapshot_argument() {
+                                std::fs::write(path.with_extension("diagnostics.json"), raw)
+                                    .unwrap();
+                            }
+                            worker.status("Settings diagnostic fixture verified.");
+                        });
+                    }
+                    3 if ui.get_status() == "Settings diagnostic fixture verified." => {
+                        ui.set_show_licenses(true);
+                        phase.set(4);
+                    }
+                    4 => {
+                        assert!(ui.get_license_text().contains("GNU GENERAL PUBLIC LICENSE"));
+                        assert!(ui.get_license_text().contains("OPEN FONT LICENSE"));
+                        ui.window().set_size(slint::LogicalSize::new(900., 720.));
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("licenses.png"))
+                                .expect("licenses snapshot");
+                        }
+                        ui.set_show_licenses(false);
+                        ui.set_show_shortcuts(true);
+                        phase.set(5);
+                    }
+                    5 => {
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("shortcuts.png"))
+                                .expect("shortcut help snapshot");
+                        }
+                        ui.set_show_shortcuts(false);
+                        ui.invoke_navigate(0);
+                        phase.set(6);
+                    }
+                    6 => {
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path)
+                                .expect("zero-intensity opaque panels snapshot");
+                        }
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
+                    _ => {}
                 }
-                3 if ui.get_status()=="Settings diagnostic fixture verified."=>{ui.set_show_licenses(true);phase.set(4);}
-                4=>{
-                    assert!(ui.get_license_text().contains("GNU GENERAL PUBLIC LICENSE"));assert!(ui.get_license_text().contains("OPEN FONT LICENSE"));
-                    ui.window().set_size(slint::LogicalSize::new(900.,720.));
-                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path.with_extension("licenses.png")).expect("licenses snapshot");}
-                    ui.set_show_licenses(false);ui.set_show_shortcuts(true);phase.set(5);
-                }
-                5=>{
-                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path.with_extension("shortcuts.png")).expect("shortcut help snapshot");}
-                    ui.set_show_shortcuts(false);ui.invoke_navigate(0);phase.set(6);
-                }
-                6=>{
-                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).expect("zero-intensity opaque panels snapshot");}
-                    let _=ui.hide();let _=slint::quit_event_loop();
-                }
-                _=>{}
-            }
-        });
+            },
+        );
     }
     if std::env::args().any(|a| a == "--library-smoke") {
         let ctx = context.clone();
