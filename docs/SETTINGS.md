@@ -9,8 +9,13 @@ concurrency likewise applies to new transfers without restarting the app.
 Glass intensity (0–100%) controls the supported translucent-gradient approximation
 in AMOLED mode. Zero, Light appearance and Performance Mode use opaque panels.
 No unsupported background refraction/blur is claimed. Manual Reduced motion and
-Performance Mode disable animations; system preference discovery is a separate
-platform capability, not inferred from that checkbox.
+Performance Mode disable animations. The application reads Windows'
+`SPI_GETCLIENTAREAANIMATION` without modifying it. On GNOME it reads
+`org.gnome.desktop.interface enable-animations` through a bounded worker-only
+GSettings request. Other desktops explicitly report the automatic reading as
+unavailable; manual control remains functional. Reads repeat every 30 seconds or
+on request. Motion starts conservatively while the first read is pending, and a
+previously known restriction is retained through transient read failures.
 
 Settings are validated before replacing active session values. Invalid input
 keeps the previous active values. Persistent writes are serialized, and revision
@@ -35,3 +40,21 @@ Hosted `--settings-smoke` exercises valid/invalid settings, persistence, diagnos
 redaction/export, readable license/help panels and an actual zero-glass snapshot.
 The browsing fixture also clears the thumbnail cache and waits for fresh visible
 previews, proving that retained preview-job suppression does not leave blank cards.
+
+F1 opens shortcut help; Escape closes the active help/licenses/viewer/filter
+panel. Ctrl (Cmd on macOS) + 1/2/3/4 opens sources/Hybrid/favorites/settings.
+Left/Right navigates viewer images outside text fields, and F11 toggles viewer
+full-screen mode. Native fixtures inject supported Slint window key events into
+the actual scene; this is not physical-device or screen-reader coverage.
+
+The application owns its Tokio runtime on the main thread; task contexts carry
+only a runtime handle. Shutdown cancels owned searches, previews, viewer/cover
+fetches, downloads and account work before bounded runtime shutdown. The hosted
+close-during-work fixture starts four 30-second synthetic preview waits and must
+exit within 12 seconds. Viewer-open revisions also prevent queued next-image
+updates reopening a viewer after Escape.
+
+Hosted Linux reduced-motion QA uses an isolated keyfile GSettings backend and
+the actual GNOME schema, then verifies frame advancement stays stopped. It does
+not claim a full GNOME/KDE desktop-session test. Windows also performs a real
+read-only system-policy check. No system animation setting is modified by the app.

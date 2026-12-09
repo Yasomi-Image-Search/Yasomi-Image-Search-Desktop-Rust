@@ -15,6 +15,7 @@ mod filter_controls;
 mod fonts;
 mod layout;
 mod models;
+mod motion;
 mod post_images;
 mod presentation;
 mod preview_jobs;

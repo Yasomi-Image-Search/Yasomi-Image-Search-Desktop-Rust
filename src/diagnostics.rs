@@ -22,7 +22,7 @@ pub fn report(p: &Preferences) -> serde_json::Value {
         "platform":std::env::consts::OS,"architecture":std::env::consts::ARCH,
         "requested_renderer":renderer,
         "native_search_providers":yasomi_engine::providers::registry().iter().filter(|p|p.search).count(),
-        "active_session_settings":{"provider_concurrency":p.network_concurrency,"download_concurrency":p.download_concurrency,"encoded_cache_mb":p.media_cache_mb,"cache_ttl_seconds":p.media_cache_ttl,"performance":p.performance,"reduced_motion":p.reduced_motion,"glass_intensity":p.glass_intensity},
+        "active_session_settings":{"provider_concurrency":p.network_concurrency,"download_concurrency":p.download_concurrency,"encoded_cache_mb":p.media_cache_mb,"cache_ttl_seconds":p.media_cache_ttl,"performance":p.performance,"manual_reduced_motion":p.reduced_motion,"system_motion_reading":crate::motion::system_reduced_motion(),"glass_intensity":p.glass_intensity},
         "network_policy":{"connect_timeout_seconds":8,"provider_timeout_seconds":25,"media_timeout_seconds":40},
         "excluded":"queries, source URLs, filesystem paths, account labels, credentials and authentication-service trust"
     })

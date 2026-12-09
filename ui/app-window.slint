@@ -51,6 +51,12 @@ export component AppWindow inherits Window {
     in-out property <bool> animation-available: false;
     in-out property <bool> animation-playing: true;
     in-out property <bool> reduced-motion: false;
+    in-out property <bool> system-motion-known:false;
+    in-out property <bool> system-reduced-motion:true;
+    in-out property <bool> system-motion-observed:false;
+    in-out property <string> system-motion-status:"Reading system motion preference…";
+    out property <bool> effective-reduced-motion:root.performance-mode || root.reduced-motion || root.system-reduced-motion;
+    callback refresh-system-motion;
     in-out property <bool> light-theme: false;
     in-out property <int> column-preference: 0;
     in-out property <string> blocklist;
@@ -166,6 +172,7 @@ export component AppWindow inherits Window {
     callback open-source;
     callback download;
     callback next-media(int);
+    callback close-viewer;
     callback next-post-image(int);
     in-out property <int> post-image-count:1;
     in-out property <int> post-image-index:0;
@@ -195,11 +202,26 @@ export component AppWindow inherits Window {
     in-out property <string> collection-name;
     in-out property <string> new-collection-name;
     in-out property <string> local-summary;
-    changed performance-mode => { Theme.performance = root.performance-mode || root.reduced-motion; }
-    changed reduced-motion => { Theme.performance = root.performance-mode || root.reduced-motion; }
+    changed performance-mode => { Theme.performance = root.effective-reduced-motion; }
+    changed reduced-motion => { Theme.performance = root.effective-reduced-motion; }
+    changed system-reduced-motion => { Theme.performance = root.effective-reduced-motion; }
     changed light-theme => { Theme.light = root.light-theme; Palette.color-scheme = root.light-theme ? ColorScheme.light : ColorScheme.dark; }
-    init => {Palette.color-scheme = ColorScheme.dark;}
+    init => {Palette.color-scheme = ColorScheme.dark;Theme.performance=root.effective-reduced-motion;}
 
+    forward-focus:keyboard-scope;
+    public function focus-keyboard() {keyboard-scope.focus();}
+    keyboard-scope := FocusScope {width:root.width;height:root.height;focus-on-tab-navigation:false;focus-on-click:false;
+        KeyBinding {keys:@keys(F1);activated=>{root.show-shortcuts=true;}}
+        KeyBinding {keys:@keys(Escape);enabled:root.show-shortcuts || root.show-licenses || root.show-viewer || root.show-metadata-filters;activated=>{
+            if root.show-shortcuts {root.show-shortcuts=false;} else if root.show-licenses {root.show-licenses=false;} else if root.show-viewer {root.close-viewer();} else {root.show-metadata-filters=false;}root.focus-keyboard();
+        }}
+        KeyBinding {keys:@keys(Control + "1");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts;activated=>{root.navigate(0);}}
+        KeyBinding {keys:@keys(Control + "2");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts;activated=>{root.navigate(1);}}
+        KeyBinding {keys:@keys(Control + "3");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts;activated=>{root.navigate(2);}}
+        KeyBinding {keys:@keys(Control + "4");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts;activated=>{root.navigate(6);}}
+        KeyBinding {keys:@keys(LeftArrow);enabled:root.preferences-ready && root.show-viewer && !TextInputInterface.text-input-focused;activated=>{root.next-media(-1);}}
+        KeyBinding {keys:@keys(RightArrow);enabled:root.preferences-ready && root.show-viewer && !TextInputInterface.text-input-focused;activated=>{root.next-media(1);}}
+        KeyBinding {keys:@keys(F11);enabled:root.preferences-ready && root.show-viewer;activated=>{root.toggle-fullscreen();}}
     HorizontalLayout {
         spacing: 0px;
         Rectangle {
@@ -480,6 +502,8 @@ export component AppWindow inherits Window {
                 CheckBox {enabled:root.preferences-ready; text: "Private browsing · do not retain new search history"; checked <=> root.private-mode; toggled => { root.save-settings(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Performance Mode · opaque panels and reduced motion"; checked <=> root.performance-mode; toggled => { root.save-settings(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Reduced motion"; checked <=> root.reduced-motion; toggled => { root.save-settings(); } }
+                Text {text:root.system-motion-status;color:Theme.muted;wrap:word-wrap;font-size:12px;}
+                Action {label:"Refresh system motion preference";activated=>{root.refresh-system-motion();}}
                 CheckBox {enabled:root.preferences-ready; text: "Light appearance"; checked <=> root.light-theme; toggled => { root.save-settings(); } }
                 Text {text:"Glass approximation in AMOLED mode · opaque in Light or Performance Mode";color:Theme.muted;wrap:word-wrap;}
                 HorizontalLayout {
@@ -558,14 +582,15 @@ export component AppWindow inherits Window {
             } }
         }
     }
-    if show-viewer : Rectangle {
+    if show-viewer : FocusScope {width:parent.width;height:parent.height;init=>{self.focus();}
+      Rectangle {width:parent.width;height:parent.height;
         background: #f5000000;
         VerticalLayout {
             padding: 28px; spacing: 12px;
             HorizontalLayout {
                 Text { text: root.viewer-title; color: #f5f5f5; font-size: 23px; overflow: elide; }
                 if viewer-group-count > 1 : Action {min-width:250px;label:root.viewer-group-label+" · next source";activated=>{root.next-source();}}
-                Action { accessible-id:"viewer-close";label: "Close  ×"; activated => { root.show-viewer = false; root.zoom = 1; } }
+                Action { accessible-id:"viewer-close";label: "Close  ×"; activated => { root.close-viewer(); } }
             }
             if root.post-image-count > 1 : HorizontalLayout {
                 Action {label:"Previous post image";activated=>{root.next-post-image(-1);}}
@@ -597,6 +622,7 @@ export component AppWindow inherits Window {
             }
         }
     }
+    }
     if root.show-licenses : Rectangle {background:Theme.background;
         VerticalLayout {padding:24px;spacing:12px;
             HorizontalLayout {Text {text:"Licenses and attribution";color:Theme.text;font-size:22px;}Action {label:"Close licenses";require-ready:false;activated=>{root.show-licenses=false;}}}
@@ -606,8 +632,9 @@ export component AppWindow inherits Window {
     if root.show-shortcuts : Rectangle {background:Theme.background;
         VerticalLayout {padding:24px;spacing:12px;
             HorizontalLayout {Text {text:"Keyboard help";color:Theme.text;font-size:22px;}Action {label:"Close help";require-ready:false;activated=>{root.show-shortcuts=false;}}}
-            Text {text:"Tab / Shift+Tab · move keyboard focus\nEnter / Space · activate a focused action or media/source card\nEnter in the search field · submit the search\nUse the viewer's Previous / Next, zoom and full-screen controls with keyboard focus.";color:Theme.text;wrap:word-wrap;}
+            Text {text:"F1 · open this help\nEscape · close help, licenses, viewer or metadata filters\nCtrl/Cmd + 1 · sources\nCtrl/Cmd + 2 · Hybrid Search\nCtrl/Cmd + 3 · favorites\nCtrl/Cmd + 4 · settings\nLeft / Right in the viewer · previous / next image (outside text fields)\nF11 in the viewer · full-screen toggle\nTab / Shift+Tab · move keyboard focus\nEnter / Space · activate a focused action or media/source card\nEnter in the search field · submit the search";color:Theme.text;wrap:word-wrap;}
             Rectangle {vertical-stretch:1;}
         }
+    }
     }
 }

@@ -161,6 +161,8 @@ pub fn isolated_run() -> bool {
                 | "--browsing-smoke"
                 | "--library-smoke"
                 | "--settings-smoke"
+                | "--keyboard-smoke"
+                | "--shutdown-smoke"
         )
     })
 }

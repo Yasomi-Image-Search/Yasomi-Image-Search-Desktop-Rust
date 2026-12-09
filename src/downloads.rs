@@ -116,6 +116,9 @@ impl Queue {
             job.token.cancel();
         }
     }
+    pub fn cancel_all(&self) {
+        for job in self.jobs.lock().unwrap().iter() {job.token.cancel();}
+    }
     pub fn retry(
         self: &Arc<Self>,
         index: usize,

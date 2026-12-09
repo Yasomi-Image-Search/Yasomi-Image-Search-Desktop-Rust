@@ -80,7 +80,7 @@ jobs:
           key: ${{ runner.os }}-slint119-${{ hashFiles('desktop/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-slint119-
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libgl1-mesa-dev libgl1-mesa-dri libdbus-1-dev xvfb weston
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libgl1-mesa-dev libgl1-mesa-dri libdbus-1-dev xvfb weston gsettings-desktop-schemas libglib2.0-bin
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: cargo fmt --all --check
         working-directory: desktop
@@ -193,6 +193,32 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: desktop
         run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --settings-smoke --no-system-fonts --snapshot docs/screenshots/ci-settings.png
+      - name: Native keyboard dispatch and viewer close race (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode keyboard-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-keyboard.png
+      - name: Native keyboard dispatch and viewer close race (Linux X11)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --keyboard-smoke --no-system-fonts --snapshot docs/screenshots/ci-keyboard.png
+      - name: Await native shutdown with four unfinished preview jobs (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode shutdown-smoke -NoSystemFonts
+      - name: Await native shutdown with four unfinished preview jobs (Linux X11)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: timeout 12s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --shutdown-smoke --no-system-fonts
+      - name: Isolated GNOME reduced-motion schema and native frame suppression
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CURRENT_DESKTOP=GNOME
+          export GSETTINGS_BACKEND=keyfile
+          gsettings set org.gnome.desktop.interface enable-animations false
+          test "$(gsettings get org.gnome.desktop.interface enable-animations)" = false
+          timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --settings-smoke --expect-system-reduced-motion --no-system-fonts --snapshot docs/screenshots/ci-system-motion.png
       - name: Opt-in live native workflow (Windows)
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.live_smoke
         working-directory: desktop
@@ -223,6 +249,8 @@ jobs:
             desktop/docs/screenshots/ci-browsing*.png
             desktop/docs/screenshots/ci-library*.png
             desktop/docs/screenshots/ci-settings*
+            desktop/docs/screenshots/ci-keyboard.png
+            desktop/docs/screenshots/ci-system-motion*
             desktop/docs/screenshots/accessibility-settings.png
             desktop/docs/benchmarks/ci-*.json
             desktop/target/release/provenance.json

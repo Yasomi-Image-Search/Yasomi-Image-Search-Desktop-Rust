@@ -1,6 +1,6 @@
 param(
     [string]$Executable = 'target/release/yasomi-desktop.exe',
-    [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke')][string]$Mode = 'smoke-test',
+    [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke','keyboard-smoke','shutdown-smoke')][string]$Mode = 'smoke-test',
     [ValidateSet('winit-software','winit-femtovg')][string]$Renderer = 'winit-software',
     [string]$Snapshot,
     [string]$Metrics,
@@ -18,7 +18,8 @@ $errorLog = Join-Path (Get-Location) "target/native-$Mode-$Renderer.stderr.log"
 $env:RUST_BACKTRACE = '1'
 $process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -ArgumentList $nativeArguments -RedirectStandardError $errorLog -PassThru -WindowStyle Hidden
 try {
-    if (-not $process.WaitForExit(60000)) { throw "Native $Mode exceeded 60 seconds." }
+    $limit = if ($Mode -eq 'shutdown-smoke') { 12000 } else { 60000 }
+    if (-not $process.WaitForExit($limit)) { throw "Native $Mode exceeded $($limit / 1000) seconds." }
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "Native $Mode failed with exit $($process.ExitCode)." }
     Write-Output "Native $Mode passed with $Renderer."

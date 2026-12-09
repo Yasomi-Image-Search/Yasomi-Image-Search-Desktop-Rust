@@ -7,7 +7,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -17,7 +17,7 @@ const MAX_THUMBNAIL_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Clone)]
 struct Context {
     ui: slint::Weak<AppWindow>,
-    runtime: Arc<tokio::runtime::Runtime>,
+    runtime: tokio::runtime::Handle,
     media: Arc<Mutex<Vec<Media>>>,
     providers: Arc<Vec<Provider>>,
     selected: Arc<Mutex<String>>,
@@ -28,6 +28,7 @@ struct Context {
     viewer: Arc<Mutex<usize>>,
     viewer_post: Arc<Mutex<usize>>,
     viewer_revision: Arc<AtomicU64>,
+    viewer_open_revision: Arc<AtomicU64>,
     viewer_cancellation: Arc<Mutex<yasomi_engine::CancellationToken>>,
     suggestion_revision: Arc<AtomicU64>,
     collection_revision: Arc<AtomicU64>,
@@ -54,6 +55,7 @@ struct Context {
     startup: Arc<crate::startup::Gate>,
     preference_writes: Arc<Mutex<()>>,
     preference_revision: Arc<AtomicU64>,
+    motion_pending: Arc<AtomicBool>,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -85,6 +87,24 @@ impl Thumbnail {
 }
 
 impl Context {
+    fn refresh_system_motion(&self) {
+        if self.motion_pending.swap(true,Ordering::SeqCst) {return;}
+        let ctx=self.clone();
+        self.runtime.spawn_blocking(move|| {
+            let value=crate::motion::system_reduced_motion();ctx.motion_pending.store(false,Ordering::SeqCst);
+            let _=ctx.ui.upgrade_in_event_loop(move |ui|match value {
+                Some(reduced)=>{ui.set_system_motion_known(true);ui.set_system_motion_observed(true);ui.set_system_reduced_motion(reduced);ui.set_system_motion_status(if reduced {"System reduced motion is enabled."} else {"System animations are enabled; the manual restriction remains available."}.into());}
+                None=>{ui.set_system_motion_known(false);if !ui.get_system_motion_observed() {ui.set_system_reduced_motion(false);}ui.set_system_motion_status("System motion preference is unavailable on this desktop. Manual and last known restrictions remain active.".into());}
+            });
+        });
+    }
+    fn close_viewer(&self,ui:&AppWindow) {
+        self.viewer_open_revision.fetch_add(1,Ordering::SeqCst);
+        self.viewer_revision.fetch_add(1,Ordering::SeqCst);
+        self.viewer_cancellation.lock().unwrap().cancel();
+        *self.playback.lock().unwrap()=None;
+        ui.set_show_viewer(false);ui.set_zoom(1.);
+    }
     fn copy_image(&self) {
         if !self.require_preferences() {
             return;
@@ -550,8 +570,9 @@ impl Context {
                 return;
             }
             let result = async {
-                if std::env::args().any(|a| a == "--browsing-smoke") {
-                    tokio::select! { biased; _=ticket.cancel.cancelled()=>return Err("Thumbnail cancelled".into()), _=tokio::time::sleep(Duration::from_millis(500))=>{} }
+                if std::env::args().any(|a| matches!(a.as_str(),"--browsing-smoke"|"--shutdown-smoke")) {
+                    let delay=if std::env::args().any(|a|a=="--shutdown-smoke") {Duration::from_secs(30)} else {Duration::from_millis(500)};
+                    tokio::select! { biased; _=ticket.cancel.cancelled()=>return Err("Thumbnail cancelled".into()), _=tokio::time::sleep(delay)=>{} }
                     return Ok((120, 100, vec![120u8; 120 * 100 * 4]));
                 }
                 let cancel = context.cancellation.lock().unwrap().clone();
@@ -784,7 +805,7 @@ impl Context {
                     let next=browser.windows.iter().filter_map(|(id,w)|w.next.map(|p|(id.clone(),p))).collect();
                     drop(browser);
                     // Page replacement invalidates raw card indices. Close the viewer first.
-                    ui.set_show_viewer(false);
+                    context.close_viewer(&ui);
                     ui.set_media_cards(ModelRc::default());
                     context.display_order.lock().unwrap().clear();
                     *context.playback.lock().unwrap()=None;
@@ -803,6 +824,10 @@ impl Context {
             return;
         };
         *self.viewer.lock().unwrap() = index;
+        let open_revision=self.viewer_open_revision.fetch_add(1,Ordering::SeqCst)+1;
+        let generation=self.generation.load(Ordering::SeqCst);
+        self.viewer_revision.fetch_add(1,Ordering::SeqCst);
+        self.viewer_cancellation.lock().unwrap().cancel();
         *self.viewer_post.lock().unwrap() = 0;
         let post_urls = crate::post_images::urls(&media);
         *self.playback.lock().unwrap() = None;
@@ -841,7 +866,9 @@ impl Context {
         } else {
             post_urls.first().cloned()
         };
+        let opening=self.clone();
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            if opening.viewer_open_revision.load(Ordering::SeqCst)!=open_revision || opening.generation.load(Ordering::SeqCst)!=generation {return;}
             ui.set_viewer_image(slint::Image::default());
             ui.set_animation_available(false);
             ui.set_animation_playing(true);
@@ -1011,14 +1038,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     crate::fonts::initialize()?;
     let ui = AppWindow::new()?;
     let providers: Vec<Provider> = serde_json::from_str(&yasomi_engine::api::providers_json())?;
+    let runtime=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let context = Context {
         ui: ui.as_weak(),
-        runtime: Arc::new(
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()?,
-        ),
+        runtime: runtime.handle().clone(),
         media: Arc::default(),
         providers: Arc::new(providers),
         selected: Arc::default(),
@@ -1029,6 +1052,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         viewer: Arc::default(),
         viewer_post: Arc::default(),
         viewer_revision: Arc::default(),
+        viewer_open_revision: Arc::default(),
         viewer_cancellation: Arc::new(Mutex::new(yasomi_engine::CancellationToken::new())),
         suggestion_revision: Arc::default(),
         collection_revision: Arc::default(),
@@ -1054,13 +1078,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         startup: Arc::default(),
         preference_writes: Arc::default(),
         preference_revision: Arc::default(),
+        motion_pending: Arc::default(),
     };
     let account_manager = crate::accounts::Manager::bind(
         &ui,
-        context.runtime.handle().clone(),
+        context.runtime.clone(),
         context.startup.clone(),
     );
-    crate::updates::bind(&ui, context.runtime.handle().clone());
+    let account_shutdown=account_manager.clone();
+    crate::updates::bind(&ui, context.runtime.clone());
+    context.refresh_system_motion();
+    let motion_timer=slint::Timer::default();let ctx=context.clone();
+    motion_timer.start(slint::TimerMode::Repeated,Duration::from_secs(30),move||ctx.refresh_system_motion());
+    let ctx=context.clone();ui.on_refresh_system_motion(move||ctx.refresh_system_motion());
+    let ctx=context.clone();ui.on_close_viewer(move||{if let Some(ui)=ctx.ui.upgrade() {ctx.close_viewer(&ui);}});
     let metrics = context.metrics.clone();
     slint::Timer::single_shot(Duration::ZERO, move || {
         metrics.lock().unwrap().startup_event_loop_ms = Some(boot.elapsed().as_millis())
@@ -1112,7 +1143,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_busy(false);
             ui.set_can_load_more(false);
             ui.set_result_provider_filter("".into());
-            ui.set_show_viewer(false);
+            ctx.close_viewer(&ui);
             ui.set_heading(
                 match page {
                     0 => "Find your next inspiration.",
@@ -1765,7 +1796,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ctx.downloads.retry(
             index.max(0) as usize,
             ctx.preferences.lock().unwrap().clone(),
-            ctx.runtime.handle(),
+            &ctx.runtime,
         )
     });
     let ctx = context.clone();
@@ -1966,11 +1997,58 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let presentation_timer = slint::Timer::default();
     let browsing_timer = slint::Timer::default();
     let library_timer = slint::Timer::default();
+    let keyboard_timer=slint::Timer::default();
+    if std::env::args().any(|a|a=="--keyboard-smoke") {
+        let ctx=context.clone();let phase=std::cell::Cell::new(0u8);let started=std::time::Instant::now();
+        keyboard_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move|| {
+            let Some(ui)=ctx.ui.upgrade() else {return;};
+            assert!(started.elapsed()<Duration::from_secs(20),"Keyboard fixture phase {}",phase.get());
+            if !ctx.startup.is_ready() {return;}
+            match phase.get() {
+                0=>{
+                    ui.invoke_focus_keyboard();fixture_key(&ui,slint::platform::Key::F1.into());assert!(ui.get_show_shortcuts());fixture_key(&ui,slint::platform::Key::Escape.into());assert!(!ui.get_show_shortcuts());
+                    fixture_control(&ui,"2");assert_eq!(ui.get_page(),1);
+                    *ctx.media.lock().unwrap()=["one","two"].into_iter().map(|id|Media {provider:"openverse".into(),id:id.into(),title:format!("Synthetic keyboard fixture {id}"),source_url:format!("https://example.org/{id}"),..Default::default()}).collect();
+                    ctx.render(ctx.generation.load(Ordering::SeqCst));phase.set(1);
+                }
+                1 if ctx.display_order.lock().unwrap().len()==2=>{ctx.view(0);phase.set(2);}
+                2 if ui.get_show_viewer() && ui.get_viewer_title().ends_with("one")=>{fixture_key(&ui,slint::platform::Key::RightArrow.into());phase.set(3);}
+                3 if ui.get_viewer_title().ends_with("two")=>{
+                    fixture_key(&ui,slint::platform::Key::LeftArrow.into());fixture_key(&ui,slint::platform::Key::Escape.into());phase.set(4);
+                }
+                4=>{
+                    assert!(!ui.get_show_viewer(),"a queued viewer update reopened after Escape");
+                    fixture_control(&ui,"4");assert_eq!(ui.get_page(),6);fixture_key(&ui,slint::platform::Key::F1.into());phase.set(5);
+                }
+                5=>{
+                    assert!(ui.get_show_shortcuts());if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).expect("native keyboard help snapshot");}
+                    let _=ui.hide();let _=slint::quit_event_loop();
+                }
+                _=>{}
+            }
+        });
+    }
+    if std::env::args().any(|a|a=="--shutdown-smoke") {
+        let ctx=context.clone();let started=std::time::Instant::now();let phase=std::cell::Cell::new(0u8);
+        keyboard_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move|| {
+            let Some(ui)=ctx.ui.upgrade() else {return;};
+            assert!(started.elapsed()<Duration::from_secs(20),"Shutdown fixture timed out");if !ctx.startup.is_ready() {return;}
+            if phase.get()==0 {
+                for n in 0..4 {ctx.load_thumbnail(format!("openverse:closing-{n}"),"https://example.org/synthetic.png".into(),ctx.generation.load(Ordering::SeqCst));}
+                phase.set(1);
+            } else {
+                assert_eq!(ctx.pending_thumbnails.lock().unwrap().active_count(),4);
+                let _=ui.hide();let _=slint::quit_event_loop();
+            }
+        });
+    }
     let settings_timer = slint::Timer::default();
     if std::env::args().any(|a| a == "--settings-smoke") {
         let ctx = context.clone();
         let started = std::time::Instant::now();
         let phase = std::cell::Cell::new(0u8);
+        let phase_time=std::cell::Cell::new(None::<std::time::Instant>);
+        let expect_motion=std::env::args().any(|a|a=="--expect-system-reduced-motion");
         settings_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(100),
@@ -1987,6 +2065,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if !ctx.startup.is_ready() {
                     return;
                 }
+                if expect_motion && !ui.get_system_motion_known() {return;}
+                if expect_motion {assert!(ui.get_system_reduced_motion());assert!(ui.get_effective_reduced_motion());}
                 match phase.get() {
                     0 => {
                         ui.invoke_navigate(6);
@@ -2062,8 +2142,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             save_snapshot(&ui, &path)
                                 .expect("zero-intensity opaque panels snapshot");
                         }
-                        let _ = ui.hide();
-                        let _ = slint::quit_event_loop();
+                        if expect_motion {
+                            ui.set_performance_mode(false);ui.set_reduced_motion(false);ui.set_show_viewer(true);ui.set_animation_playing(true);
+                            *ctx.playback.lock().unwrap()=Some(crate::animation::Playback {frames:vec![crate::animation::Frame {width:1,height:1,pixels:vec![255;4],delay:Duration::from_millis(10)},crate::animation::Frame {width:1,height:1,pixels:vec![120;4],delay:Duration::from_millis(10)}],position:0,deadline:std::time::Instant::now(),media_index:*ctx.viewer.lock().unwrap(),generation:ctx.generation.load(Ordering::SeqCst)});
+                            phase_time.set(Some(std::time::Instant::now()));phase.set(7);
+                        } else {let _ = ui.hide();let _ = slint::quit_event_loop();}
+                    }
+                    7 if phase_time.get().is_some_and(|time|time.elapsed()>Duration::from_millis(150))=>{
+                        assert_eq!(ctx.playback.lock().unwrap().as_ref().unwrap().position,0,"system reduced motion did not stop frame advancement");
+                        let _=ui.hide();let _=slint::quit_event_loop();
                     }
                     _ => {}
                 }
@@ -2617,7 +2704,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 *state = None;
                 return;
             }
-            if ui.get_performance_mode() || ui.get_reduced_motion() || !ui.get_animation_playing() {
+            if ui.get_effective_reduced_motion() || !ui.get_animation_playing() {
                 playback.deadline = std::time::Instant::now();
                 return;
             }
@@ -2642,8 +2729,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(live_timer);
     drop(browsing_timer);
     drop(library_timer);
+    drop(keyboard_timer);
     drop(settings_timer);
     drop(animation_timer);
+    drop(motion_timer);
+    context.cancellation.lock().unwrap().cancel();
+    context.pending_thumbnails.lock().unwrap().clear();
+    context.viewer_cancellation.lock().unwrap().cancel();
+    context.collection_cancellation.lock().unwrap().cancel();
+    context.downloads.cancel_all();
+    account_shutdown.clear();
     context.clipboard.shutdown();
     let args: Vec<_> = std::env::args().collect();
     if let Some(pair) = args.windows(2).find(|p| p[0] == "--metrics") {
@@ -2658,6 +2753,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     drop(ui);
     drop(context);
+    runtime.shutdown_timeout(Duration::from_secs(3));
     Ok(())
 }
 
@@ -2666,6 +2762,15 @@ fn snapshot_argument() -> Option<std::path::PathBuf> {
     args.windows(2)
         .find(|a| a[0] == "--snapshot")
         .map(|a| a[1].clone().into())
+}
+fn fixture_key(ui:&AppWindow,text:slint::SharedString) {
+    ui.window().dispatch_event_with_result(slint::platform::WindowEvent::KeyPressed {text:text.clone()}).expect("native key press dispatch");
+    ui.window().dispatch_event_with_result(slint::platform::WindowEvent::KeyReleased {text}).expect("native key release dispatch");
+}
+fn fixture_control(ui:&AppWindow,key:&str) {
+    ui.window().dispatch_event_with_result(slint::platform::WindowEvent::KeyPressed {text:slint::platform::Key::Control.into()}).expect("native control press");
+    fixture_key(ui,key.into());
+    ui.window().dispatch_event_with_result(slint::platform::WindowEvent::KeyReleased {text:slint::platform::Key::Control.into()}).expect("native control release");
 }
 fn save_snapshot(ui: &AppWindow, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let image = ui.window().take_snapshot()?;
@@ -2859,7 +2964,7 @@ fn download(context: &Context) {
     context.downloads.enqueue(
         media,
         context.preferences.lock().unwrap().clone(),
-        context.runtime.handle(),
+        &context.runtime,
     );
     context.status("Added to the download queue. Progress and cancellation are in Downloads.");
 }
