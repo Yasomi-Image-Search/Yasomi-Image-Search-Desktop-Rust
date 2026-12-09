@@ -307,7 +307,13 @@ impl Context {
     fn provider_cards_now(&self, ui: &AppWindow) {
         let context = self;
         let p = context.preferences.lock().unwrap().clone();
-        ui.set_enabled_provider_count(context.providers.iter().filter(|v|v.search && !p.disabled.contains(&v.id)).count() as i32);
+        ui.set_enabled_provider_count(
+            context
+                .providers
+                .iter()
+                .filter(|v| v.search && !p.disabled.contains(&v.id))
+                .count() as i32,
+        );
         let category = ui.get_category();
         let mut providers: Vec<_> = context
             .providers
@@ -332,10 +338,20 @@ impl Context {
             .into_iter()
             .map(|v| ProviderCard {
                 id: v.id.clone().into(),
-                badge:v.id.chars().take(3).collect::<String>().to_uppercase().into(),
+                badge: v
+                    .id
+                    .chars()
+                    .take(3)
+                    .collect::<String>()
+                    .to_uppercase()
+                    .into(),
                 name: format!(
                     "{}{}{}",
-                    if p.pinned.contains(&v.id) { "Pinned · " } else { "" },
+                    if p.pinned.contains(&v.id) {
+                        "Pinned · "
+                    } else {
+                        ""
+                    },
                     if p.favorite_providers.contains(&v.id) {
                         "Saved · "
                     } else {
@@ -370,22 +386,55 @@ impl Context {
             .ui
             .upgrade_in_event_loop(move |ui| ui.set_status(text.into()));
     }
-    fn load_collection(&self,name:String,filter:String) {
-        if !self.require_preferences() {return;}
-        let generation=self.generation.fetch_add(1,Ordering::SeqCst)+1;
-        {let mut cancel=self.cancellation.lock().unwrap();cancel.cancel();*cancel=yasomi_engine::CancellationToken::new();}
+    fn load_collection(&self, name: String, filter: String) {
+        if !self.require_preferences() {
+            return;
+        }
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        {
+            let mut cancel = self.cancellation.lock().unwrap();
+            cancel.cancel();
+            *cancel = yasomi_engine::CancellationToken::new();
+        }
         self.pending_thumbnails.lock().unwrap().clear();
-        self.media.lock().unwrap().clear();*self.active_collection.lock().unwrap()=name.clone();*self.current_query.lock().unwrap()=filter.clone();
-        if let Some(ui)=self.ui.upgrade() {self.close_viewer(&ui);ui.set_page(8);ui.set_heading(name.clone().into());ui.set_query(filter.clone().into());ui.set_can_load_more(false);ui.set_media_cards(ModelRc::default());ui.set_status("Reading this collection's public metadata…".into());}
-        let ctx=self.clone();
+        self.media.lock().unwrap().clear();
+        *self.active_collection.lock().unwrap() = name.clone();
+        *self.current_query.lock().unwrap() = filter.clone();
+        if let Some(ui) = self.ui.upgrade() {
+            self.close_viewer(&ui);
+            ui.set_page(8);
+            ui.set_heading(name.clone().into());
+            ui.set_query(filter.clone().into());
+            ui.set_can_load_more(false);
+            ui.set_media_cards(ModelRc::default());
+            ui.set_status("Reading this collection's public metadata…".into());
+        }
+        let ctx = self.clone();
         self.runtime.spawn(async move {
-            let result=tokio::task::spawn_blocking(move|| {
-                if std::env::args().any(|a|a=="--library-smoke") {std::thread::sleep(Duration::from_millis(200));}
-                storage::collection_media(&name,&filter)
-            }).await;
-            let _=ctx.ui.clone().upgrade_in_event_loop(move |ui| {
-                if ctx.generation.load(Ordering::SeqCst)!=generation {return;}
-                match result {Ok(Ok(media))=>{*ctx.media.lock().unwrap()=media;ctx.render(generation);ui.set_status("Filtered saved metadata on this device. No provider request was made.".into());},_=>ui.set_status("Could not read the collection. Stored data was preserved.".into())}
+            let result = tokio::task::spawn_blocking(move || {
+                if std::env::args().any(|a| a == "--library-smoke") {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                storage::collection_media(&name, &filter)
+            })
+            .await;
+            let _ = ctx.ui.clone().upgrade_in_event_loop(move |ui| {
+                if ctx.generation.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(media)) => {
+                        *ctx.media.lock().unwrap() = media;
+                        ctx.render(generation);
+                        ui.set_status(
+                            "Filtered saved metadata on this device. No provider request was made."
+                                .into(),
+                        );
+                    }
+                    _ => ui.set_status(
+                        "Could not read the collection. Stored data was preserved.".into(),
+                    ),
+                }
             });
         });
     }
@@ -1283,11 +1332,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let ctx = context.clone();
     ui.on_search(move || {
         if let Some(ui) = ctx.ui.upgrade() {
-            ui.set_show_search_options(false);ui.set_show_metadata_filters(false);
+            ui.set_show_search_options(false);
+            ui.set_show_metadata_filters(false);
             if ui.get_page() == 2 {
                 load_favorites(&ctx, ui.get_query().to_string());
-            } else if ui.get_page()==8 {
-                let name=ctx.active_collection.lock().unwrap().clone();ctx.load_collection(name,ui.get_query().to_string());
+            } else if ui.get_page() == 8 {
+                let name = ctx.active_collection.lock().unwrap().clone();
+                ctx.load_collection(name, ui.get_query().to_string());
             } else {
                 ctx.search(
                     ui.get_query().to_string(),
@@ -1403,7 +1454,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             "Provider combination {name}: {action}. Changes apply to the next submitted search."
         ));
     });
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_apply_hybrid_group(move || {
         if !ctx.require_preferences() {return;}
         let Some(ui)=ctx.ui.upgrade() else {return;};let group=ui.get_hybrid_group().to_string();
@@ -1909,10 +1960,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
     });
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_filter_collections(move || {
-        if !ctx.require_preferences() {return;}
-        if let Some(ui)=ctx.ui.upgrade() {*ctx.collection_filter.lock().unwrap()=ui.get_collection_filter().to_string();refresh_collection_cards(&ctx,0);}
+        if !ctx.require_preferences() {
+            return;
+        }
+        if let Some(ui) = ctx.ui.upgrade() {
+            *ctx.collection_filter.lock().unwrap() = ui.get_collection_filter().to_string();
+            refresh_collection_cards(&ctx, 0);
+        }
     });
     let ctx = context.clone();
     ui.on_set_collection_cover(move || {
@@ -1945,14 +2001,37 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_open_collection(move |name| {
-        ctx.load_collection(name.to_string(),String::new());
+        ctx.load_collection(name.to_string(), String::new());
     });
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_remove_collection_item(move |key| {
-        if !ctx.require_preferences() {return;}
-        let Some(ui)=ctx.ui.upgrade() else {return;};if ui.get_page()!=8 {return;}
-        let name=ctx.active_collection.lock().unwrap().clone();let filter=ui.get_query().to_string();let worker=ctx.clone();let generation=ctx.generation.load(Ordering::SeqCst);ctx.close_viewer(&ui);
-        ctx.runtime.spawn_blocking(move||match storage::remove_from_collection(&name,&key) {Ok(())=>{let _=worker.ui.clone().upgrade_in_event_loop(move|ui|{if worker.generation.load(Ordering::SeqCst)==generation && ui.get_page()==8 {worker.load_collection(name,filter);}});},Err(error)=>worker.status(error)});
+        if !ctx.require_preferences() {
+            return;
+        }
+        let Some(ui) = ctx.ui.upgrade() else {
+            return;
+        };
+        if ui.get_page() != 8 {
+            return;
+        }
+        let name = ctx.active_collection.lock().unwrap().clone();
+        let filter = ui.get_query().to_string();
+        let worker = ctx.clone();
+        let generation = ctx.generation.load(Ordering::SeqCst);
+        ctx.close_viewer(&ui);
+        ctx.runtime
+            .spawn_blocking(move || match storage::remove_from_collection(&name, &key) {
+                Ok(()) => {
+                    let _ = worker.ui.clone().upgrade_in_event_loop(move |ui| {
+                        if worker.generation.load(Ordering::SeqCst) == generation
+                            && ui.get_page() == 8
+                        {
+                            worker.load_collection(name, filter);
+                        }
+                    });
+                }
+                Err(error) => worker.status(error),
+            });
     });
     let ctx = context.clone();
     ui.on_add_to_collection(move |name| {
@@ -3112,7 +3191,7 @@ fn refresh_collection_cards(context: &Context, page: usize) {
         *previous = cancel.clone();
     }
     let ctx = context.clone();
-    let filter=context.collection_filter.lock().unwrap().clone();
+    let filter = context.collection_filter.lock().unwrap().clone();
     context.runtime.spawn(async move {
         let data=tokio::task::spawn_blocking(move||storage::collection_page(page,&filter)).await;
         let Ok(Ok((cards,more)))=data else {ctx.status("Could not load collection covers. Existing data was preserved.");return;};
