@@ -483,7 +483,7 @@ export component AppWindow inherits Window {
                 CheckBox {enabled:root.preferences-ready; text: "Light appearance"; checked <=> root.light-theme; toggled => { root.save-settings(); } }
                 Text {text:"Glass approximation in AMOLED mode · opaque in Light or Performance Mode";color:Theme.muted;wrap:word-wrap;}
                 HorizontalLayout {
-                    Action {label:"Less glass";activated=>{root.glass-intensity=max(0,root.glass-intensity-10);root.save-settings();}}
+                    Action {label:"Less glass";activated=>{root.glass-intensity=max(0,root.glass-intensity - 10);root.save-settings();}}
                     Text {text:root.glass-intensity+"%";color:Theme.text;vertical-alignment:center;}
                     Action {label:"More glass";activated=>{root.glass-intensity=min(100,root.glass-intensity+10);root.save-settings();}}
                 }
@@ -501,7 +501,7 @@ export component AppWindow inherits Window {
                 Action { label: "Save content preferences"; activated => { root.save-settings(); } }
                 Text {text:"Network · concurrency applies to newly requested provider pages";color:Theme.muted;wrap:word-wrap;}
                 HorizontalLayout {
-                    Action {label:"Fewer requests";activated=>{root.network-concurrency=max(1,root.network-concurrency-1);root.save-settings();}}
+                    Action {label:"Fewer requests";activated=>{root.network-concurrency=max(1,root.network-concurrency - 1);root.save-settings();}}
                     Text {text:root.network-concurrency;color:Theme.text;vertical-alignment:center;}
                     Action {label:"More requests";activated=>{root.network-concurrency=min(4,root.network-concurrency+1);root.save-settings();}}
                 }
