@@ -16,6 +16,7 @@ mod models;
 mod post_images;
 mod presentation;
 mod preview_jobs;
+mod public_media;
 mod startup;
 mod storage;
 mod updates;

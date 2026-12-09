@@ -27,6 +27,16 @@ the same saved key is rejected atomically instead of silently dropping incoming
 attribution. Existing data and cover references survive rejection. Removing a
 favorite remains possible when recovering an older oversized library.
 
+Library records use a reviewed public schema, not arbitrary transport JSON.
+Standard dimensions/type/date/creator/source/license/attribution/tag fields have
+explicit type and size limits. Provider metadata permits only the fields emitted
+by reviewed native normalizers, including Met `additional_images`; unsupported
+fields or nested credential-shaped structures are rejected before writes and
+again on import/export. Each record is capped at 256 KiB (description 64 KiB,
+attribution 16 KiB, at most 512 bounded tags and 128 gallery links). Rejection is
+atomic and never silently strips attribution. Existing unsafe legacy records
+block export until removed rather than being copied into a new backup.
+
 ## Search and post navigation
 
 While typing at least two characters in a native search screen, Yasomi can show
