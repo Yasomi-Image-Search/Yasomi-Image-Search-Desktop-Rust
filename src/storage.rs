@@ -724,28 +724,70 @@ mod tests {
     }
     #[test]
     fn malicious_media_fields_never_reach_library_or_export_and_legacy_public_records_survive() {
-        let mut db=Connection::open_in_memory().unwrap();migrate(&db).unwrap();
-        let good=public_media("legacy-public");
-        let mut legacy:serde_json::Value=serde_json::from_str(&backup_with(good.clone())).unwrap();legacy["format_version"]=1.into();
-        restore_into(&mut db,&legacy.to_string()).unwrap();let before=export_from(&db).unwrap();
-        for extra in [serde_json::json!({"access_token":"PRIVATE_SECRET"}),serde_json::json!({"metadata":{"refresh_token":"PRIVATE_SECRET"}}),serde_json::json!({"metadata":{"artwork_date":{"password":"PRIVATE_SECRET"}}}),serde_json::json!({"metadata":{"additional_images":[{"access_token":"PRIVATE_SECRET"}]}})] {
-            let mut bad=public_media("malicious");bad.extra=serde_json::from_value(extra).unwrap();
-            assert!(insert_media(&db,None,&bad).is_err());
-            let raw=backup_with(bad.clone());assert!(validate_backup(&raw).is_err());assert!(restore_into(&mut db,&raw).is_err());
-            assert_eq!(export_from(&db).unwrap(),before);
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        let good = public_media("legacy-public");
+        let mut legacy: serde_json::Value =
+            serde_json::from_str(&backup_with(good.clone())).unwrap();
+        legacy["format_version"] = 1.into();
+        restore_into(&mut db, &legacy.to_string()).unwrap();
+        let before = export_from(&db).unwrap();
+        for extra in [
+            serde_json::json!({"access_token":"PRIVATE_SECRET"}),
+            serde_json::json!({"metadata":{"refresh_token":"PRIVATE_SECRET"}}),
+            serde_json::json!({"metadata":{"artwork_date":{"password":"PRIVATE_SECRET"}}}),
+            serde_json::json!({"metadata":{"additional_images":[{"access_token":"PRIVATE_SECRET"}]}}),
+        ] {
+            let mut bad = public_media("malicious");
+            bad.extra = serde_json::from_value(extra).unwrap();
+            assert!(insert_media(&db, None, &bad).is_err());
+            let raw = backup_with(bad.clone());
+            assert!(validate_backup(&raw).is_err());
+            assert!(restore_into(&mut db, &raw).is_err());
+            assert_eq!(export_from(&db).unwrap(), before);
             assert!(!export_from(&db).unwrap().contains("PRIVATE_SECRET"));
-            assert_eq!(db.query_row("SELECT count(*) FROM favorites WHERE key='met:malicious'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM favorites WHERE key='met:malicious'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                0
+            );
             // Older unsafe records are blocked from export rather than silently
             // stripped or copied into a new backup.
-            db.execute("INSERT INTO favorites(key,media) VALUES('met:old-unsafe',?1)",[serde_json::to_string(&bad).unwrap()]).unwrap();
-            assert!(export_from(&db).is_err());db.execute("DELETE FROM favorites WHERE key='met:old-unsafe'",[]).unwrap();
+            db.execute(
+                "INSERT INTO favorites(key,media) VALUES('met:old-unsafe',?1)",
+                [serde_json::to_string(&bad).unwrap()],
+            )
+            .unwrap();
+            assert!(export_from(&db).is_err());
+            db.execute("DELETE FROM favorites WHERE key='met:old-unsafe'", [])
+                .unwrap();
         }
-        let mut gallery=public_media("gallery");gallery.extra.insert("metadata".into(),serde_json::json!({"artwork_date":"c. 1900","additional_images":["https://images.metmuseum.org/public-a.jpg","https://images.metmuseum.org/public-b.jpg"]}));
-        restore_into(&mut db,&backup_with(gallery)).unwrap();
-        let exported=validate_backup(&export_from(&db).unwrap()).unwrap();
-        let restored=exported.favorites.iter().find(|m|m.id=="gallery").unwrap();
-        assert_eq!(restored.extra["metadata"]["additional_images"].as_array().unwrap().len(),2);
-        assert!(exported.favorites.iter().any(|m|m.id==good.id && m.attribution==good.attribution));
+        let mut gallery = public_media("gallery");
+        gallery.extra.insert("metadata".into(),serde_json::json!({"artwork_date":"c. 1900","additional_images":["https://images.metmuseum.org/public-a.jpg","https://images.metmuseum.org/public-b.jpg"]}));
+        restore_into(&mut db, &backup_with(gallery)).unwrap();
+        let exported = validate_backup(&export_from(&db).unwrap()).unwrap();
+        let restored = exported
+            .favorites
+            .iter()
+            .find(|m| m.id == "gallery")
+            .unwrap();
+        assert_eq!(
+            restored.extra["metadata"]["additional_images"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(
+            exported
+                .favorites
+                .iter()
+                .any(|m| m.id == good.id && m.attribution == good.attribution)
+        );
     }
     #[test]
     fn aggregate_collection_limit_rejects_an_individually_valid_extra_collection() {
@@ -843,12 +885,23 @@ mod tests {
     fn aggregate_byte_budget_and_conflicting_attribution_reject_atomically() {
         let mut db = Connection::open_in_memory().unwrap();
         migrate(&db).unwrap();
-        let batch=|prefix:&str| {
-            let favorites=(0..60).map(|n| {
-                let mut media=public_media(&format!("{prefix}-{n}"));
-                media.extra.insert("description".into(),"x".repeat(55*1024).into());media
-            }).collect();
-            serde_json::to_string(&Backup {format_version:2,preferences:Preferences::default(),favorites,collections:vec![]}).unwrap()
+        let batch = |prefix: &str| {
+            let favorites = (0..60)
+                .map(|n| {
+                    let mut media = public_media(&format!("{prefix}-{n}"));
+                    media
+                        .extra
+                        .insert("description".into(), "x".repeat(55 * 1024).into());
+                    media
+                })
+                .collect();
+            serde_json::to_string(&Backup {
+                format_version: 2,
+                preferences: Preferences::default(),
+                favorites,
+                collections: vec![],
+            })
+            .unwrap()
         };
         let first = batch("first");
         validate_backup(&first).unwrap();
