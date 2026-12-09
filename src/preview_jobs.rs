@@ -13,7 +13,9 @@ pub struct Jobs {
     pub cancelled: usize,
 }
 impl Jobs {
-    pub fn active_count(&self) -> usize {self.active.len()}
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
     pub fn retain(&mut self, visible: &HashSet<String>) {
         let before = self.active.len();
         self.active.retain(|key, ticket| {
