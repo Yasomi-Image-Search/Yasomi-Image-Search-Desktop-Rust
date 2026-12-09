@@ -157,6 +157,14 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: desktop
         run: ./tools/run-native-smoke.ps1 -NoSystemFonts -Light -Snapshot docs/screenshots/ci-embedded-font.png
+      - name: Native default backend launch (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Renderer platform-default -NoSystemFonts -Snapshot docs/screenshots/ci-default.png
+      - name: Native FemtoVG request compatibility with supported fallback (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Renderer winit-femtovg -NoSystemFonts -Snapshot docs/screenshots/ci-femtovg.png
       - name: Delayed startup policy (Windows)
         if: runner.os == 'Windows'
         working-directory: desktop
@@ -239,6 +247,7 @@ jobs:
             desktop/target/release/yasomi-desktop
             desktop/target/release/yasomi-desktop.exe
             desktop/docs/screenshots/ci-software.png
+            desktop/docs/screenshots/ci-default.png
             desktop/docs/screenshots/ci-presentation.png
             desktop/docs/screenshots/ci-presentation.filters.png
             desktop/docs/screenshots/ci-wayland.png

@@ -32,6 +32,8 @@ labels, credentials and authentication-service trust are excluded. Export is an
 explicit local action; nothing is sent to a diagnostics service.
 
 Licenses opens the actual project GPL text and bundled Noto Sans OFL notice.
+It uses the native read-only wrapped text widget, so the complete notice remains
+selectable and scrollable within the current window width.
 Keyboard help documents supported focus/activation/search keys. The release
 dependency SBOM supplies the full dependency inventory. Production Pinterest and
 publisher-update trust still require their separately documented configuration.

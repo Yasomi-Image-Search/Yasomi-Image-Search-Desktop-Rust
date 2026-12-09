@@ -1,4 +1,4 @@
-import { LineEdit, ScrollView, ListView, VerticalBox, HorizontalBox, CheckBox, ComboBox, Palette } from "std-widgets.slint";
+import { LineEdit, TextEdit, ScrollView, ListView, VerticalBox, HorizontalBox, CheckBox, ComboBox, Palette } from "std-widgets.slint";
 import { Theme } from "design/theme.slint";
 import { Action, GlassPanel } from "components/controls.slint";
 export struct ProviderCard { id: string, name: string, category: string, status: string, usable: bool }
@@ -428,8 +428,8 @@ export component AppWindow inherits Window {
             if page == 3 : VerticalLayout {
                 HorizontalLayout {
                     LineEdit {enabled:root.preferences-ready; text <=> root.collection-name; placeholder-text: "Collection name"; }
-                    Action { label: "Create collection"; activated => { root.create-collection(root.collection-name); } }
-                    Action { label: "Open collection"; activated => { root.open-collection(root.collection-name); } }
+                    Action { label: "Create collection"; min-width:130px;activated => { root.create-collection(root.collection-name); } }
+                    Action { label: "Open collection"; min-width:130px;activated => { root.open-collection(root.collection-name); } }
                 }
                 HorizontalLayout {
                     LineEdit {enabled:root.preferences-ready; text <=> root.new-collection-name; placeholder-text: "New name for selected collection"; }
@@ -626,7 +626,7 @@ export component AppWindow inherits Window {
     if root.show-licenses : Rectangle {background:Theme.background;
         VerticalLayout {padding:24px;spacing:12px;
             HorizontalLayout {Text {text:"Licenses and attribution";color:Theme.text;font-size:22px;}Action {label:"Close licenses";require-ready:false;activated=>{root.show-licenses=false;}}}
-            ScrollView {Text {text:root.license-text;color:Theme.text;wrap:word-wrap;font-size:13px;}}
+            TextEdit {text:root.license-text;read-only:true;wrap:word-wrap;font-size:13px;}
         }
     }
     if root.show-shortcuts : Rectangle {background:Theme.background;

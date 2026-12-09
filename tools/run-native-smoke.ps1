@@ -1,14 +1,14 @@
 param(
     [string]$Executable = 'target/release/yasomi-desktop.exe',
     [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke','keyboard-smoke','shutdown-smoke')][string]$Mode = 'smoke-test',
-    [ValidateSet('winit-software','winit-femtovg')][string]$Renderer = 'winit-software',
+    [ValidateSet('winit-software','winit-femtovg','platform-default')][string]$Renderer = 'winit-software',
     [string]$Snapshot,
     [string]$Metrics,
     [switch]$NoSystemFonts,
     [switch]$Light
 )
 $ErrorActionPreference = 'Stop'
-$env:SLINT_BACKEND = $Renderer
+if ($Renderer -eq 'platform-default') { Remove-Item Env:SLINT_BACKEND -ErrorAction SilentlyContinue } else { $env:SLINT_BACKEND = $Renderer }
 $nativeArguments = @("--$Mode")
 if ($Snapshot) { $nativeArguments += @('--snapshot', ('"{0}"' -f $Snapshot)) }
 if ($Metrics) { $nativeArguments += @('--metrics', ('"{0}"' -f $Metrics)) }

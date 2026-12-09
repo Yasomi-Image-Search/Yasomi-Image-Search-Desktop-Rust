@@ -2204,13 +2204,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         });
                     }
                     3 if ui.get_status() == "Settings diagnostic fixture verified." => {
+                        ui.window().set_size(slint::LogicalSize::new(900., 720.));
                         ui.set_show_licenses(true);
                         phase.set(4);
                     }
                     4 => {
                         assert!(ui.get_license_text().contains("GNU GENERAL PUBLIC LICENSE"));
                         assert!(ui.get_license_text().contains("OPEN FONT LICENSE"));
-                        ui.window().set_size(slint::LogicalSize::new(900., 720.));
                         if let Some(path) = snapshot_argument() {
                             save_snapshot(&ui, &path.with_extension("licenses.png"))
                                 .expect("licenses snapshot");
