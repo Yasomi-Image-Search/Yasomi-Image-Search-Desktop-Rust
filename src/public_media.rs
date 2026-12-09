@@ -10,12 +10,24 @@ fn text(value: &Value, limit: usize, nullable: bool) -> bool {
 fn url(value: &Value, nullable: bool) -> bool {
     (nullable && value.is_null())
         || value.as_str().is_some_and(|s| {
-            s.len() <= 8192 && !s.chars().any(char::is_control) && public_https(s).is_ok_and(|parsed| {
-                !parsed.query_pairs().any(|(key, _)| {
-                    ["access_token", "refresh_token", "id_token", "client_secret", "password", "api_key", "apikey", "authorization", "session_cookie"]
+            s.len() <= 8192
+                && !s.chars().any(char::is_control)
+                && public_https(s).is_ok_and(|parsed| {
+                    !parsed.query_pairs().any(|(key, _)| {
+                        [
+                            "access_token",
+                            "refresh_token",
+                            "id_token",
+                            "client_secret",
+                            "password",
+                            "api_key",
+                            "apikey",
+                            "authorization",
+                            "session_cookie",
+                        ]
                         .contains(&key.to_ascii_lowercase().as_str())
+                    })
                 })
-            })
         })
 }
 fn unsigned(value: &Value, max: u64, positive: bool) -> bool {
