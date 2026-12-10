@@ -9,6 +9,7 @@ process was active when that instruction took effect.
 
 | Source | Authoritative run | Observed result |
 | --- | --- | --- |
+| `ad66139e19c584fc002dc4f583bbaacc09522462` | [48365484925](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48365484925) | Full success: 52 Windows / 51 Linux tests, strict schema/aggregate budgets, image clipboard, covers/history/post images, settings/diagnostics/licenses, delayed startup privacy, keyboard event dispatch, bounded shutdown, system-motion restrictions, Windows software/platform-default/FemtoVG-request font-free launches and UIA, Linux X11/Wayland/Mesa, live workflow and benchmark |
 | `50e56e7` | [48063506036](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48063506036) | Full Windows/Ubuntu 22.04 success: startup privacy gate, live workflow, UI Automation, X11/Wayland, embedded fonts, filters, audit/secrets |
 | `40226c85915448ee24e669e32750251e824f870c` | [48066314791](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48066314791) | Full success with final Engine `2fd98de6bf56b3688ee2c0d33529833809f05cee`, serde_json 1.0.157 and pin-project-lite 0.2.19; live and benchmark inputs enabled |
 | `47aa487` | [48067638925](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48067638925) | Full success, 34 native tests, actual synthetic paging/retry/combinations/scrolling fixture on both platforms and Linux 150% layout screenshots; live inputs disabled |
@@ -58,6 +59,17 @@ with Mesa llvmpipe. No hardware GPU claim is made. Windows UI Automation invokes
 only the launched app's PID-verified controls. Workflow inputs `live_smoke=true`
 and `benchmark=true` opt into public Openverse requests. No production release is
 published by these checks.
+
+The `ad66139` keyboard fixture dispatches native Slint key events and verifies
+navigation/help/viewer behavior, including Escape rejecting a queued viewer
+reopen. It does not prove every physical keyboard layout. Shutdown starts four
+unfinished synthetic preview jobs and requires awaited process exit within
+12 seconds; the main thread owns the runtime and applies a bounded shutdown.
+Windows system-motion reads and an isolated GNOME keyfile setting both exercise
+frame suppression. The GNOME fixture is not a full desktop session. Windows
+FemtoVG-request permits fallback; these runners establish compatibility rather
+than hardware GPU performance. The corrected license panel was visually checked
+at 900×720 from that run's downloaded Linux PNG.
 
 ## Historical checkpoints
 
