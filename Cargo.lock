@@ -6911,7 +6911,7 @@ dependencies = [
 [[package]]
 name = "yasomi-engine"
 version = "0.1.0"
-source = "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=2fd98de6bf56b3688ee2c0d33529833809f05cee#2fd98de6bf56b3688ee2c0d33529833809f05cee"
+source = "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=9b0b30f9457572479a0bfeba0f0d50bbcf5fec0c#9b0b30f9457572479a0bfeba0f0d50bbcf5fec0c"
 dependencies = [
  "futures-util",
  "httpdate",
@@ -6919,6 +6919,7 @@ dependencies = [
  "rand 0.9.5",
  "reqwest",
  "rusqlite",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
