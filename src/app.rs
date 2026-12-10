@@ -448,7 +448,7 @@ impl Context {
                         *ctx.media.lock().unwrap() = media;
                         ctx.render(generation);
                         ui.set_status(
-                            "Filtered saved metadata on this device. No provider request was made."
+                            "Filtered saved metadata on this device. No provider search request was made."
                                 .into(),
                         );
                     }
@@ -671,7 +671,7 @@ impl Context {
                 return;
             }
             let result = async {
-                if std::env::args().any(|a| matches!(a.as_str(),"--browsing-smoke"|"--shutdown-smoke")) {
+                if std::env::args().any(|a| matches!(a.as_str(),"--browsing-smoke"|"--shutdown-smoke"|"--library-smoke")) {
                     let delay=if std::env::args().any(|a|a=="--shutdown-smoke") {Duration::from_secs(30)} else {Duration::from_millis(500)};
                     tokio::select! { biased; _=ticket.cancel.cancelled()=>return Err("Thumbnail cancelled".into()), _=tokio::time::sleep(delay)=>{} }
                     return Ok((120, 100, vec![120u8; 120 * 100 * 4]));
