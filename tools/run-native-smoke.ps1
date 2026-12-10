@@ -21,27 +21,62 @@ try {
     if ($Mode -eq 'library-smoke') {
         Add-Type -AssemblyName UIAutomationClient
         Add-Type -AssemblyName UIAutomationTypes
-        $owned = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class NativeMenuProbe {
+    private delegate bool EnumProc(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder text, int length);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", SetLastError=true)] private static extern bool PostMessage(IntPtr window, uint message, IntPtr word, IntPtr parameter);
+    public static bool IsOwnedPopup(IntPtr window, int pid) {
+        uint owner; GetWindowThreadProcessId(window, out owner);
+        var name = new StringBuilder(128); GetClassName(window, name, name.Capacity);
+        return owner == (uint)pid && name.ToString() == "#32768" && IsWindowVisible(window);
+    }
+    public static IntPtr FindOwnedPopup(int pid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, parameter) => { if (!IsOwnedPopup(window, pid)) return true; found = window; return false; }, IntPtr.Zero);
+        return found;
+    }
+    public static void ActivateFirst(IntPtr window, int pid) {
+        foreach (var key in new[] { Tuple.Create(0x100u, 0x28), Tuple.Create(0x101u, 0x28), Tuple.Create(0x100u, 0x0D) }) {
+            if (!IsOwnedPopup(window, pid)) throw new InvalidOperationException("Owned native menu closed before keyboard activation.");
+            if (!PostMessage(window, key.Item1, (IntPtr)key.Item2, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
+    }
+}
+'@
         $itemType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
         $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Open image')
-        $condition = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.AndCondition]::new($owned, $itemType), $named)
+        $condition = [System.Windows.Automation.AndCondition]::new($itemType, $named)
         $deadline = [DateTime]::UtcNow.AddSeconds(25)
         $activated = $false
         do {
             $process.Refresh()
             if ($process.HasExited) { throw 'Native library fixture exited before its owned context menu appeared.' }
-            $item = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($null -ne $item) {
-                if ($item.Current.ProcessId -ne $process.Id) { throw 'Context menu belongs to another process.' }
-                $pattern = [System.Windows.Automation.InvokePattern]$item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-                $pattern.Invoke()
+            $popup = [NativeMenuProbe]::FindOwnedPopup($process.Id)
+            if ($popup -ne [IntPtr]::Zero) {
+                $menu = [System.Windows.Automation.AutomationElement]::FromHandle($popup)
+                $item = $menu.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                $pattern = $null
+                if ($null -ne $item -and $item.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                    if (-not [NativeMenuProbe]::IsOwnedPopup($popup, $process.Id)) { throw 'Context menu ownership changed.' }
+                    ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
+                    Write-Output 'Native Windows menu activated through UIA InvokePattern under its verified owned HWND.'
+                } else {
+                    [NativeMenuProbe]::ActivateFirst($popup, $process.Id)
+                    Write-Output 'Native Windows menu activated with Down/Enter messages addressed only to its verified owned HWND; menu UIA pattern unavailable.'
+                }
                 $activated = $true
                 break
             }
             Start-Sleep -Milliseconds 100
         } while ([DateTime]::UtcNow -lt $deadline)
-        if (-not $activated) { throw 'Owned native context-menu Open image action was not found.' }
-        Write-Output 'Native Windows context-menu MenuItem InvokePattern passed for the launched process only.'
+        if (-not $activated) { throw 'Owned native context-menu popup was not found.' }
     }
     $limit = if ($Mode -eq 'shutdown-smoke') { 12000 } else { 60000 }
     if (-not $process.WaitForExit($limit)) { throw "Native $Mode exceeded $($limit / 1000) seconds." }

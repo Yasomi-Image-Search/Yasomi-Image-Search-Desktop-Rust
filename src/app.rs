@@ -123,6 +123,7 @@ impl Context {
         self.viewer_cancellation.lock().unwrap().cancel();
         *self.playback.lock().unwrap() = None;
         ui.set_show_viewer(false);
+        ui.window().set_fullscreen(false);
         ui.set_viewer_key("".into());
         ui.set_zoom(1.);
     }
@@ -2269,6 +2270,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         phase.set(3);
                     }
                     3 if ui.get_viewer_title().ends_with("two") => {
+                        fixture_key(&ui, slint::platform::Key::F11.into());
+                        phase.set(6);
+                    }
+                    6 if ui.window().is_fullscreen() => {
                         fixture_key(&ui, slint::platform::Key::LeftArrow.into());
                         fixture_key(&ui, slint::platform::Key::Escape.into());
                         phase.set(4);
@@ -2278,6 +2283,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             !ui.get_show_viewer(),
                             "a queued viewer update reopened after Escape"
                         );
+                        if ui.window().is_fullscreen() {
+                            return;
+                        }
                         fixture_control(&ui, "4");
                         assert_eq!(ui.get_page(), 6);
                         fixture_key(&ui, slint::platform::Key::F1.into());
