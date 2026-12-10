@@ -1504,8 +1504,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .get(*ctx.viewer.lock().unwrap())
             .cloned();
         if let Some(url) = media.as_ref().and_then(crate::media_details::creator_url) {
+            let worker = ctx.clone();
             ctx.runtime.spawn_blocking(move || {
-                let _ = open::that(url);
+                if let Err(error) = open::that(url) {
+                    worker.status(format!("Could not open creator: {error}"));
+                }
             });
         } else {
             ctx.status("No public creator URL was reported.");
