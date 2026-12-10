@@ -2557,7 +2557,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     assert!(ctx.favorites.lock().unwrap().is_empty(),"stale menu changed favorites");
                     ui.invoke_media_action("met:absent".into(),ctx.generation.load(Ordering::SeqCst).to_string().into(),"favorite".into());
                     assert!(ctx.favorites.lock().unwrap().is_empty(),"missing menu key targeted a replacement index");
-                    ui.invoke_show_media_actions(key.into(),ctx.generation.load(Ordering::SeqCst).to_string().into(),true,true,200.,200.);phase.set(23);
+                    // Windows' native menu runs a modal OS loop: the hosted
+                    // process-scoped UIA helper activates it from outside.
+                    phase.set(if cfg!(target_os="windows") {24} else {23});
+                    ui.invoke_show_media_actions(key.into(),ctx.generation.load(Ordering::SeqCst).to_string().into(),true,true,200.,200.);
                 }
                 23=>{
                     fixture_key(&ui,slint::platform::Key::DownArrow.into());fixture_key(&ui,slint::platform::Key::Return.into());phase.set(24);

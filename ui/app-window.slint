@@ -243,6 +243,7 @@ export component AppWindow inherits Window {
         KeyBinding {keys:@keys(RightArrow);enabled:root.preferences-ready && root.show-viewer && !TextInputInterface.text-input-focused;activated=>{root.next-media(1);}}
         KeyBinding {keys:@keys(F11);enabled:root.preferences-ready && root.show-viewer;activated=>{root.toggle-fullscreen();}}
     HorizontalLayout {
+        visible:!root.show-viewer && !root.show-licenses && !root.show-shortcuts;
         spacing: 0px;
         Rectangle {
             width: 190px; background: Theme.light ? #e9e3f0 : #080808;
@@ -621,7 +622,8 @@ export component AppWindow inherits Window {
     }
     if show-viewer : FocusScope {width:parent.width;height:parent.height;init=>{self.focus();}
       Rectangle {width:parent.width;height:parent.height;
-        background: #f5000000;
+        background: #08060cf5;
+        TouchArea {}
         VerticalLayout {
             padding: 28px; spacing: 12px;
             HorizontalLayout {
@@ -635,7 +637,7 @@ export component AppWindow inherits Window {
                 Action {label:"Next post image";activated=>{root.next-post-image(1);}}
             }
             ScrollView { Image { source: root.viewer-image; image-fit: contain; width: (root.width - 80px) * root.zoom; height: (root.height - 230px) * root.zoom; } }
-            ScrollView { max-height: 110px; Text { text: root.viewer-detail; color: #bba8cf; wrap: word-wrap; } }
+            metadata-scroll := ScrollView { max-height: 110px;content-width:self.visible-width; Text {width:metadata-scroll.visible-width; text: root.viewer-detail; color: #bba8cf; wrap: word-wrap; } }
             HorizontalLayout {
                 LineEdit {enabled:root.preferences-ready; text <=> root.collection-name; placeholder-text: "Existing collection name"; }
                 Action { label: "Add to collection"; activated => { root.add-to-collection(root.collection-name); } }

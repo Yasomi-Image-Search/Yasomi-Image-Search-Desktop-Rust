@@ -18,6 +18,31 @@ $errorLog = Join-Path (Get-Location) "target/native-$Mode-$Renderer.stderr.log"
 $env:RUST_BACKTRACE = '1'
 $process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -ArgumentList $nativeArguments -RedirectStandardError $errorLog -PassThru -WindowStyle Hidden
 try {
+    if ($Mode -eq 'library-smoke') {
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        $owned = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+        $itemType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+        $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Open image')
+        $condition = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.AndCondition]::new($owned, $itemType), $named)
+        $deadline = [DateTime]::UtcNow.AddSeconds(25)
+        $activated = $false
+        do {
+            $process.Refresh()
+            if ($process.HasExited) { throw 'Native library fixture exited before its owned context menu appeared.' }
+            $item = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($null -ne $item) {
+                if ($item.Current.ProcessId -ne $process.Id) { throw 'Context menu belongs to another process.' }
+                $pattern = [System.Windows.Automation.InvokePattern]$item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                $pattern.Invoke()
+                $activated = $true
+                break
+            }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (-not $activated) { throw 'Owned native context-menu Open image action was not found.' }
+        Write-Output 'Native Windows context-menu MenuItem InvokePattern passed for the launched process only.'
+    }
     $limit = if ($Mode -eq 'shutdown-smoke') { 12000 } else { 60000 }
     if (-not $process.WaitForExit($limit)) { throw "Native $Mode exceeded $($limit / 1000) seconds." }
     $process.WaitForExit()
