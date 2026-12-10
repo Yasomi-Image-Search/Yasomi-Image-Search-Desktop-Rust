@@ -1461,6 +1461,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !["All usable sources","Inspiration","Illustrations","GIFs","Community","Wallpapers","Photography","Open media"].contains(&group.as_str()) {ctx.status("Choose a registered provider category.");return;}
         let usable=ctx.providers.iter().filter(|p|p.search && (group=="All usable sources" || p.category==group)).map(|p|p.id.clone()).collect::<Vec<_>>();
         let mut p=ctx.preferences.lock().unwrap();p.disabled.retain(|id|!ctx.providers.iter().any(|v|v.id==*id && v.search));p.disabled.extend(ctx.providers.iter().filter(|v|v.search && !usable.contains(&v.id)).map(|v|v.id.clone()));drop(p);
+        ui.set_enabled_provider_count(usable.len() as i32);
         ctx.persist_preferences();ctx.provider_cards();
         ctx.status(if usable.is_empty() {format!("{group} has no usable native search provider. Its sources remain available from the source directory in their documented access modes.")} else {format!("{} native providers in {group} enabled for the next submitted search.",usable.len())});
     });
