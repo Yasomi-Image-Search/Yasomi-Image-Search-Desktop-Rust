@@ -9,21 +9,22 @@ process was active when that instruction took effect.
 
 | Source | Authoritative run | Observed result |
 | --- | --- | --- |
+| `b01f90aa215dfd97637c8110197c6a017694089b` | [48632390369](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48632390369) | Full success: 57 Windows / 56 Linux tests, Engine `9b0b30f`, reviewed creator/metadata details and stable-key menus, opaque/modal viewer, fullscreen F11→Escape, live/benchmark schema 2; Windows native menu used targeted Down/Enter to its PID-verified popup HWND (menu UIA pattern unavailable), while the separate main-control UIA workflow passed |
 | `2b5241a0102dc7b9dcafe684980288eae8c592d0` | [48561413306](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48561413306) | Full success: 55 Windows / 54 Linux tests, Hybrid provider groups, monogram source badges, collection name/content search/removal and stale-navigation guards, unsafe legacy placeholders, live/benchmark enabled; high-DPI browsing/filter and collection PNGs inspected |
 | `ad66139e19c584fc002dc4f583bbaacc09522462` | [48365484925](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48365484925) | Full success: 52 Windows / 51 Linux tests, strict schema/aggregate budgets, image clipboard, covers/history/post images, settings/diagnostics/licenses, delayed startup privacy, keyboard event dispatch, bounded shutdown, system-motion restrictions, Windows software/platform-default/FemtoVG-request font-free launches and UIA, Linux X11/Wayland/Mesa, live workflow and benchmark |
 | `50e56e7` | [48063506036](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48063506036) | Full Windows/Ubuntu 22.04 success: startup privacy gate, live workflow, UI Automation, X11/Wayland, embedded fonts, filters, audit/secrets |
-| `40226c85915448ee24e669e32750251e824f870c` | [48066314791](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48066314791) | Full success with final Engine `2fd98de6bf56b3688ee2c0d33529833809f05cee`, serde_json 1.0.157 and pin-project-lite 0.2.19; live and benchmark inputs enabled |
+| `40226c85915448ee24e669e32750251e824f870c` | [48066314791](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48066314791) | Full success with Engine `2fd98de6bf56b3688ee2c0d33529833809f05cee`, serde_json 1.0.157 and pin-project-lite 0.2.19; live and benchmark inputs enabled |
 | `47aa487` | [48067638925](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48067638925) | Full success, 34 native tests, actual synthetic paging/retry/combinations/scrolling fixture on both platforms and Linux 150% layout screenshots; live inputs disabled |
 | `d919626` | [48127094036](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48127094036) | Full success including opt-in live/benchmark, stronger queued-preview cancellation/re-request regression and safe page card replacement |
 
-The final-engine checkpoint's Windows binary is 30,404,608 bytes, SHA-256
+The earlier `40226c8` checkpoint's Windows binary is 30,404,608 bytes, SHA-256
 `0af4b7cd140a1436707886daf18db40fa75d773211b1cd477a4b60b48af18931`.
 Hosted artifact IDs are Windows `16171390809` (`native-desktop-Windows`) and Linux
 `16170674403` (`native-desktop-Linux`); each includes binary/source provenance,
 fresh dependency SBOM, notices and screenshots. Later source changes require
 their own successful run; these measurements are not automatically attributed to them.
 
-One Windows software-rendered final-engine run completed the Openverse `moon`
+One Windows software-rendered `40226c8` run completed the Openverse `moon`
 search/thumbnail/viewer/favorite/collection/permitted-download/backup/history
 sequence in 2,230 ms, sampled peak working set 66,306,048 bytes and CPU 312.5 ms.
 Internal event-loop readiness was 11 ms, first response 203 ms and first decoded
@@ -31,6 +32,17 @@ thumbnail 261 ms. Sampling is every 20 ms; timer settle waits and variable netwo
 latency are included. This is neither first-paint timing nor a hardware-GPU,
 frame-rate, endurance or comparative performance claim. Raw JSON is in that run's
 Windows artifact, `docs/benchmarks/ci-windows-software.json`.
+
+Checkpoint `b01f90a` produced a 33,310,720-byte Windows binary, SHA-256
+`8732c39dbca5d497297411de882931536a8850f54cf333a88850e85dfdd49ee7`.
+Its single Windows software run recorded 2,071 ms total workflow, sampled peak
+70,569,984 bytes and CPU 359.375 ms. Normalized response/thumbnail bytes/decoded
+thumbnail were 111/211/223 ms from submitted search; internal event-loop readiness
+was 11 ms from `app::run` entry, excluding OS loader time. This is preserved raw
+schema-2 evidence, not a paired-client performance conclusion. Its audit found
+zero vulnerabilities, ten maintenance warnings and three newly yanked Serde
+1.0.229 package warnings. The final Serde 1.0.230 curation is a separate gate;
+this earlier binary is not relabeled with the newer lock.
 
 The startup gate blocks search/history writes, settings and accounts until saved
 policy is applied. The deterministic native fixture attempts those actions during

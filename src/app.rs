@@ -82,7 +82,7 @@ impl Metrics {
         let mut report = serde_json::to_value(self)?;
         report["schema_version"] = 2.into();
         report["metric_definitions"] = serde_json::json!({
-            "startup_event_loop_ms":"application event-loop callback ready after process startup; not first paint",
+            "startup_event_loop_ms":"first Slint event-loop callback relative to app::run entry (excludes OS loader); not first paint",
             "search_first_response_ms":"first normalized engine search response ready before UI delivery, relative to submitted search; current generation and provider epoch only",
             "search_first_thumbnail_bytes_ms":"first complete permitted thumbnail byte payload returned by cache/network before decoding, relative to submitted search; current visible request only",
             "search_first_thumbnail_ms":"legacy native metric: first thumbnail decoded and accepted into the image cache before UI rendering; not comparable to historical Flutter bytes-arrival values",

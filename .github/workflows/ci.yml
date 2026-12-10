@@ -37,6 +37,9 @@ jobs:
           cargo update -p serde_json --precise 1.0.157
           guard_status=0
           python3 tools/guard-curated-lock.py Cargo.lock.before Cargo.lock Cargo.toml || guard_status=$?
+          if [ "$guard_status" -eq 0 ]; then
+            cargo metadata --locked --format-version 1 > curated-metadata.json || guard_status=$?
+          fi
           git diff --binary -- Cargo.lock > serde-json-lock.patch
           exit "$guard_status"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
