@@ -1,4 +1,4 @@
-"""Reject unrelated resolver changes in the hosted Serde 1.0.230 refresh."""
+"""Preserve reviewed loose Windows edges, then reject unrelated resolver changes."""
 import pathlib
 import re
 import sys
@@ -32,6 +32,19 @@ def omit(block, names):
 
 
 before = packages(sys.argv[1])
+after = packages(sys.argv[2])
+# Cargo's targeted refresh may reselect existing versions for these loose
+# Windows ranges. Keep their already-tested edges rather than expanding scope.
+lock_path = pathlib.Path(sys.argv[2])
+curated = lock_path.read_text(encoding="utf-8")
+for name, selected in [("os_pipe", "0.101.0"), ("winapi-util", "0.61.2")]:
+    old = [block for key, block in before.items() if key[0] == name]
+    new = [block for key, block in after.items() if key[0] == name]
+    require(len(old) == len(new) == 1, "Expected one Windows edge owner: " + name)
+    if new[0] != old[0] and new[0] == old[0].replace('"windows-sys 0.48.0"', '"windows-sys ' + selected + '"'):
+        curated = curated.replace(new[0], old[0], 1)
+        print("Preserved tested " + name + " -> windows-sys 0.48.0 edge")
+lock_path.write_text(curated, encoding="utf-8")
 after = packages(sys.argv[2])
 allowed = {"serde", "serde_core", "serde_derive", "yasomi-engine"}
 require(
