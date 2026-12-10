@@ -927,8 +927,10 @@ mod tests {
     }
     #[test]
     fn provider_preferences_reject_unknown_and_duplicate_ids() {
-        let mut p = Preferences::default();
-        p.hidden = vec!["nasa".into()];
+        let mut p = Preferences {
+            hidden: vec!["nasa".into()],
+            ..Default::default()
+        };
         p.validate().unwrap();
         p.hidden.push("nasa".into());
         assert!(p.validate().is_err());
