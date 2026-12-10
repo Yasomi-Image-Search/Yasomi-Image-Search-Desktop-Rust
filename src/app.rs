@@ -78,10 +78,10 @@ struct Thumbnail {
     pixels: Arc<Vec<u8>>,
 }
 impl Metrics {
-    fn report(&self) -> Result<serde_json::Value,serde_json::Error> {
-        let mut report=serde_json::to_value(self)?;
-        report["schema_version"]=2.into();
-        report["metric_definitions"]=serde_json::json!({
+    fn report(&self) -> Result<serde_json::Value, serde_json::Error> {
+        let mut report = serde_json::to_value(self)?;
+        report["schema_version"] = 2.into();
+        report["metric_definitions"] = serde_json::json!({
             "startup_event_loop_ms":"application event-loop callback ready after process startup; not first paint",
             "search_first_response_ms":"first normalized engine search response ready before UI delivery, relative to submitted search; current generation and provider epoch only",
             "search_first_thumbnail_bytes_ms":"first complete permitted thumbnail byte payload returned by cache/network before decoding, relative to submitted search; current visible request only",
@@ -3038,6 +3038,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     phase.set(10);
                 } else if phase.get() == 10 && ui.get_history_items().row_count() > 0 {
                     assert!(ui.get_history_items().iter().any(|q| q == "moon"));
+                    let metrics = ctx.metrics.lock().unwrap();
+                    let response = metrics.search_first_response_ms.expect("normalized response metric");
+                    let bytes = metrics.search_first_thumbnail_bytes_ms.expect("thumbnail bytes metric");
+                    let decoded = metrics.search_first_thumbnail_ms.expect("decoded thumbnail metric");
+                    assert!(response <= bytes && bytes <= decoded, "invalid search metric boundaries");
+                    drop(metrics);
                     let _ = ui.hide();
                     let _ = slint::quit_event_loop();
                 }
@@ -3366,12 +3372,27 @@ mod tests {
     use super::*;
     #[test]
     fn benchmark_payload_distinguishes_bytes_decoded_and_ui_boundaries() {
-        let report=Metrics::default().report().unwrap();
-        assert_eq!(report["schema_version"],2);
+        let report = Metrics::default().report().unwrap();
+        assert_eq!(report["schema_version"], 2);
         assert!(report["search_first_thumbnail_bytes_ms"].is_null());
-        assert!(report["metric_definitions"]["search_first_response_ms"].as_str().unwrap().contains("before UI delivery"));
-        assert!(report["metric_definitions"]["search_first_thumbnail_bytes_ms"].as_str().unwrap().contains("before decoding"));
-        assert!(report["metric_definitions"]["search_first_thumbnail_ms"].as_str().unwrap().contains("decoded"));
+        assert!(
+            report["metric_definitions"]["search_first_response_ms"]
+                .as_str()
+                .unwrap()
+                .contains("before UI delivery")
+        );
+        assert!(
+            report["metric_definitions"]["search_first_thumbnail_bytes_ms"]
+                .as_str()
+                .unwrap()
+                .contains("before decoding")
+        );
+        assert!(
+            report["metric_definitions"]["search_first_thumbnail_ms"]
+                .as_str()
+                .unwrap()
+                .contains("decoded")
+        );
         assert!(report.get("search_started").is_none());
     }
     #[test]
