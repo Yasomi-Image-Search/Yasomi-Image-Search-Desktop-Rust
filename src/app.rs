@@ -3039,10 +3039,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 } else if phase.get() == 10 && ui.get_history_items().row_count() > 0 {
                     assert!(ui.get_history_items().iter().any(|q| q == "moon"));
                     let metrics = ctx.metrics.lock().unwrap();
-                    let response = metrics.search_first_response_ms.expect("normalized response metric");
-                    let bytes = metrics.search_first_thumbnail_bytes_ms.expect("thumbnail bytes metric");
-                    let decoded = metrics.search_first_thumbnail_ms.expect("decoded thumbnail metric");
-                    assert!(response <= bytes && bytes <= decoded, "invalid search metric boundaries");
+                    let response = metrics
+                        .search_first_response_ms
+                        .expect("normalized response metric");
+                    let bytes = metrics
+                        .search_first_thumbnail_bytes_ms
+                        .expect("thumbnail bytes metric");
+                    let decoded = metrics
+                        .search_first_thumbnail_ms
+                        .expect("decoded thumbnail metric");
+                    assert!(
+                        response <= bytes && bytes <= decoded,
+                        "invalid search metric boundaries"
+                    );
                     drop(metrics);
                     let _ = ui.hide();
                     let _ = slint::quit_event_loop();
