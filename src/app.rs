@@ -413,6 +413,7 @@ impl Context {
         }
         self.pending_thumbnails.lock().unwrap().clear();
         self.media.lock().unwrap().clear();
+        self.result_filter.lock().unwrap().clear();
         *self.active_collection.lock().unwrap() = name.clone();
         *self.current_query.lock().unwrap() = filter.clone();
         if let Some(ui) = self.ui.upgrade() {
@@ -421,6 +422,11 @@ impl Context {
             ui.set_heading(name.clone().into());
             ui.set_query(filter.clone().into());
             ui.set_can_load_more(false);
+            ui.set_busy(false);
+            ui.set_show_search_options(false);
+            ui.set_show_metadata_filters(false);
+            ui.set_show_source_pages(false);
+            ui.set_result_provider_filter("".into());
             ui.set_media_cards(ModelRc::default());
             ui.set_status("Reading this collection's public metadata…".into());
         }
@@ -1272,6 +1278,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ctx.pending_thumbnails.lock().unwrap().clear();
         if let Some(ui) = ctx.ui.upgrade() {
             ui.set_page(page);
+            ui.set_show_search_options(false);
+            ui.set_show_metadata_filters(false);
+            ui.set_show_source_pages(false);
             ui.set_busy(false);
             ui.set_can_load_more(false);
             ui.set_result_provider_filter("".into());
