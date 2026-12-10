@@ -1,5 +1,43 @@
 # Local suggestions and post images
 
+## Provider groups and saved-item organization
+
+Hybrid Search options apply a registered provider category to the enabled native
+provider set for the next submitted search. The enabled count updates immediately.
+Categories without a usable native adapter explicitly remain unavailable; choosing
+GIFs or Photography does not silently enable unrelated image providers. Reported
+media-type filters are separate from provider categories. Source cards use original
+three-letter monogram badges without external icon requests.
+
+Collections can be searched by name, and a collection's search field filters
+stored title, creator, tags and reviewed public metadata values on this device.
+Favorites use the same value search rather than matching JSON field names. No
+provider request is made. Late collection reads cannot reopen a page after
+navigation. Removing an item also clears its explicit cover reference atomically;
+the next remaining item becomes the fallback cover. Stored unsafe legacy records
+are projected as removable placeholders with no URL, credential payload or image
+fetch. Their raw stored data is preserved, and backup export still rejects it.
+
+## Result actions and reported metadata
+
+Right-clicking a result, its More actions button, or the Menu key on a focused
+card opens Slint's native context-menu API. Actions carry a copied media key and
+query generation rather than an index that can point at another result after
+reordering. Removed records and earlier generations are rejected. Saving,
+source links, clipboard URLs and permitted originals reuse the existing controls'
+validation. An absent original is never relabeled as a downloadable preview.
+
+The viewer displays bounded reported dimensions, format/type/rating, file size,
+publication, tags and description, plus reviewed provider fields such as artwork
+dates or NASA publisher center. Unknown fields and arbitrary nested JSON are
+never dumped. Missing values are not inferred. A separate Creator action opens
+only a reported public HTTPS creator URL that passes the library's URL checks.
+
+The context-menu implementation follows the
+[Slint ContextMenuArea contract](https://docs.slint.dev/latest/docs/slint/reference/window/contextmenuarea/).
+Hosted fixture results belong in VERIFICATION.md; source implementation alone is
+not a claim of physical keyboard or complete assistive-technology coverage.
+
 ## Permitted image clipboard
 
 Copy image is enabled only for the same reviewed provider/reusable-license policy
