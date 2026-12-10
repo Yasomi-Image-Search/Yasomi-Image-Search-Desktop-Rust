@@ -14,6 +14,7 @@ mod downloads;
 mod filter_controls;
 mod fonts;
 mod layout;
+mod media_details;
 mod models;
 mod motion;
 mod post_images;

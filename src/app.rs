@@ -590,6 +590,10 @@ impl Context {
                         let thumbnail = cache.get(&key).map(Thumbnail::image).unwrap_or_default();
                         cards.push(MediaCard {
                             index: item.index as i32,
+                            key: key.clone().into(),
+                            revision: generation.to_string().into(),
+                            downloadable: crate::downloads::download_permitted(media) && media.original_url.is_some(),
+                            source_available: public_https(&media.source_url).is_ok(),
                             title: media.title.clone().into(),
                             subtitle: format!(
                                 "{} · {}{}",
@@ -975,12 +979,14 @@ impl Context {
                 }
             }
             ui.set_viewer_key(media.key().into());
+            ui.set_creator_available(crate::media_details::creator_url(&media).is_some());
             ui.set_viewer_source_available(!media.source_url.is_empty());
-            ui.set_viewer_download_allowed(crate::downloads::download_permitted(&media));
+            ui.set_viewer_download_allowed(crate::downloads::download_permitted(&media) && media.original_url.is_some());
+            let reported=crate::media_details::reported(&media);
             ui.set_viewer_title(media.title.into());
             ui.set_viewer_detail(
                 format!(
-                    "{} · {} · {}\n{}\n{}\n{}",
+                    "{} · {} · {}\n{}\n{}\n{}\n{}",
                     media.provider,
                     media.author.as_deref().unwrap_or("Creator not supplied"),
                     media.license.as_deref().unwrap_or("License unknown"),
@@ -989,6 +995,7 @@ impl Context {
                         .attribution
                         .as_deref()
                         .unwrap_or("Attribution details not supplied"),
+                    reported,
                     sources
                 )
                 .into(),
@@ -1466,6 +1473,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_view(move |index| ctx.view(index.max(0) as usize));
+    let ctx=context.clone();
+    ui.on_media_action(move |key,revision,action| {
+        if !ctx.require_preferences() || revision.as_str()!=ctx.generation.load(Ordering::SeqCst).to_string() {ctx.status("This result menu belongs to an earlier page. Open the current result's menu again.");return;}
+        let Some(index)=ctx.media.lock().unwrap().iter().position(|m|m.key()==key.as_str()) else {ctx.status("This result is no longer on the current page.");return;};
+        let Some(ui)=ctx.ui.upgrade() else {return;};
+        match action.as_str() {
+            "view"=>ctx.view(index),
+            "favorite"=>ui.invoke_favorite(index as i32),
+            "source"|"copy-source"|"download"=>{
+                *ctx.viewer.lock().unwrap()=index;*ctx.viewer_post.lock().unwrap()=0;
+                match action.as_str() {"source"=>ui.invoke_open_source(),"copy-source"=>ui.invoke_copy_source(),_=>download(&ctx)}
+            }
+            "remove" if ui.get_page()==8=>ui.invoke_remove_collection_item(key),
+            _=>{}
+        }
+    });
+    let ctx=context.clone();
+    ui.on_open_creator(move || {
+        if !ctx.require_preferences() {return;}
+        let media=ctx.media.lock().unwrap().get(*ctx.viewer.lock().unwrap()).cloned();
+        if let Some(url)=media.as_ref().and_then(crate::media_details::creator_url) {ctx.runtime.spawn_blocking(move||{let _=open::that(url);});} else {ctx.status("No public creator URL was reported.");}
+    });
     let ctx = context.clone();
     ui.on_next_media(move |direction| {
         let order = ctx.display_order.lock().unwrap().clone();
@@ -2442,7 +2471,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     assert_eq!(ui.get_query(),"moon");assert_eq!(ui.get_search_suggestions().row_count(),0);
                     assert!(ctx.current_query.lock().unwrap().is_empty(),"filling a suggestion executed a search");
                     let mut media=Media {provider:"met".into(),id:"fixture".into(),title:"Synthetic Met multi-image metadata fixture".into(),source_url:"https://www.metmuseum.org/art/collection/search/123".into(),original_url:Some("https://images.metmuseum.org/main.jpg".into()),download_allowed:true,license:Some("CC0-1.0".into()),..Default::default()};
-                    media.extra.insert("metadata".into(),serde_json::json!({"additional_images":["https://images.metmuseum.org/second.jpg","https://images.metmuseum.org/third.jpg"]}));
+                    media.extra.insert("metadata".into(),serde_json::json!({"artwork_date":"c. 1900","additional_images":["https://images.metmuseum.org/second.jpg","https://images.metmuseum.org/third.jpg"]}));
+                    media.extra.insert("author_url".into(),"https://www.metmuseum.org/art/collection/search/123".into());
+                    media.extra.insert("width".into(),1024.into());media.extra.insert("height".into(),768.into());media.extra.insert("tags".into(),serde_json::json!(["synthetic","fixture"]));
                     *ctx.media.lock().unwrap()=vec![media];ctx.view(0);phase.set(5);
                 }
                 5 if ui.get_show_viewer()=>{
@@ -2466,7 +2497,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 6=>{
                     if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).expect("library fixture snapshot");}
-                    ui.set_show_viewer(false);phase.set(7);
+                    ui.set_show_viewer(false);
+                    let key=ctx.media.lock().unwrap()[0].key();
+                    ui.invoke_media_action(key.clone().into(),ctx.generation.load(Ordering::SeqCst).saturating_sub(1).to_string().into(),"favorite".into());
+                    assert!(ctx.favorites.lock().unwrap().is_empty(),"stale menu changed favorites");
+                    ui.invoke_media_action("met:absent".into(),ctx.generation.load(Ordering::SeqCst).to_string().into(),"favorite".into());
+                    assert!(ctx.favorites.lock().unwrap().is_empty(),"missing menu key targeted a replacement index");
+                    ui.invoke_show_media_actions(key.into(),ctx.generation.load(Ordering::SeqCst).to_string().into(),true,true,200.,200.);phase.set(23);
+                }
+                23=>{
+                    fixture_key(&ui,slint::platform::Key::DownArrow.into());fixture_key(&ui,slint::platform::Key::Return.into());phase.set(24);
+                }
+                24 if ui.get_show_viewer()=>{
+                    assert_eq!(ui.get_viewer_key(),"met:fixture");assert!(ui.get_viewer_detail().contains("Artwork date"));assert!(ui.get_creator_available());
+                    ui.invoke_close_viewer();phase.set(7);
                 }
                 7=>{
                     assert!(ctx.viewer_cancellation.lock().unwrap().is_cancelled());
@@ -3204,11 +3248,14 @@ fn refresh_collection_cards(context: &Context, page: usize) {
                 ui.set_collection_page(page as i32);ui.set_collection_more(more);
             }
         });
+        let preview=ctx.clone();
+        let _=ctx.ui.upgrade_in_event_loop(move |ui| {
+        if ui.get_page()!=3 || preview.collection_revision.load(Ordering::SeqCst)!=revision || cancel.is_cancelled() {return;}
         for card in cards {
             let Some(media)=card.cover else {continue;};
             let Some(url)=media.preview_url.or(media.original_url) else {continue;};
-            let worker=ctx.clone();let cancel=cancel.clone();
-            ctx.runtime.spawn(async move {
+            let worker=preview.clone();let cancel=cancel.clone();
+            preview.runtime.spawn(async move {
                 let _permit=tokio::select! {biased;_=cancel.cancelled()=>return,p=worker.image_slots.clone().acquire_owned()=>match p {Ok(p)=>p,Err(_)=>return}};
                 let result=async {
                     if std::env::args().any(|a|a=="--library-smoke") {return Ok::<_,String>((120,100,vec![120;120*100*4]));}
@@ -3226,6 +3273,7 @@ fn refresh_collection_cards(context: &Context, page: usize) {
                 });
             });
         }
+        });
     });
 }
 
