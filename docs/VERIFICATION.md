@@ -60,6 +60,15 @@ only the launched app's PID-verified controls. Workflow inputs `live_smoke=true`
 and `benchmark=true` opt into public Openverse requests. No production release is
 published by these checks.
 
+New benchmark payload schema 2 separates `search_first_thumbnail_bytes_ms`
+(complete cache/network payload before decoding) from the legacy native
+`search_first_thumbnail_ms` (decoded/cache-accepted pixels before UI rendering).
+The first-response boundary is normalized response readiness before UI delivery,
+guarded by query generation and provider epoch. Each raw payload includes
+`metric_definitions`; previous timestamps retain their historical definitions.
+Only fresh client artifacts with matching boundaries may be compared. None of
+these timestamps establish first paint.
+
 The `ad66139` keyboard fixture dispatches native Slint key events and verifies
 navigation/help/viewer behavior, including Escape rejecting a queued viewer
 reopen. It does not prove every physical keyboard layout. Shutdown starts four

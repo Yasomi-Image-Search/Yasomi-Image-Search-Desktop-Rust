@@ -64,6 +64,7 @@ struct Context {
 struct Metrics {
     startup_event_loop_ms: Option<u128>,
     search_first_response_ms: Option<u128>,
+    search_first_thumbnail_bytes_ms: Option<u128>,
     search_first_thumbnail_ms: Option<u128>,
     results: usize,
     #[serde(skip)]
@@ -75,6 +76,20 @@ struct Thumbnail {
     width: u32,
     height: u32,
     pixels: Arc<Vec<u8>>,
+}
+impl Metrics {
+    fn report(&self) -> Result<serde_json::Value,serde_json::Error> {
+        let mut report=serde_json::to_value(self)?;
+        report["schema_version"]=2.into();
+        report["metric_definitions"]=serde_json::json!({
+            "startup_event_loop_ms":"application event-loop callback ready after process startup; not first paint",
+            "search_first_response_ms":"first normalized engine search response ready before UI delivery, relative to submitted search; current generation and provider epoch only",
+            "search_first_thumbnail_bytes_ms":"first complete permitted thumbnail byte payload returned by cache/network before decoding, relative to submitted search; current visible request only",
+            "search_first_thumbnail_ms":"legacy native metric: first thumbnail decoded and accepted into the image cache before UI rendering; not comparable to historical Flutter bytes-arrival values",
+            "results":"source records retained in the current bounded provider page windows"
+        });
+        Ok(report)
+    }
 }
 impl Thumbnail {
     fn image(&self) -> slint::Image {
@@ -658,6 +673,12 @@ impl Context {
                 let cancel = context.cancellation.lock().unwrap().clone();
                 let provider=key.split(':').next().unwrap_or("").to_owned();
                 let bytes = tokio::select!{biased; _=ticket.cancel.cancelled()=>return Err("Thumbnail cancelled".into()),_=cancel.cancelled()=>return Err("Thumbnail cancelled".into()),b=yasomi_engine::api::cached_media_bytes(provider,url,MAX_THUMBNAIL_BYTES)=>b?};
+                context.pending_thumbnails.lock().unwrap().publish(&key,&ticket,|| {
+                    if context.generation.load(Ordering::SeqCst)==generation {
+                        let mut metrics=context.metrics.lock().unwrap();
+                        if metrics.search_first_thumbnail_bytes_ms.is_none() {metrics.search_first_thumbnail_bytes_ms=metrics.search_started.map(|t|t.elapsed().as_millis());}
+                    }
+                });
                 tokio::task::spawn_blocking(move || decode_thumbnail(&bytes))
                     .await
                     .map_err(|e| e.to_string())?
@@ -802,6 +823,7 @@ impl Context {
             let mut metrics = self.metrics.lock().unwrap();
             metrics.search_started = Some(std::time::Instant::now());
             metrics.search_first_response_ms = None;
+            metrics.search_first_thumbnail_bytes_ms = None;
             metrics.search_first_thumbnail_ms = None;
         }
         if !private {
@@ -875,6 +897,10 @@ impl Context {
                     }
                     let response=context.engine.search(yasomi_engine::SearchRequest {protocol_version:1,query,providers:vec![provider.clone()],page,safe_only,excluded_tags},cancel).await.map_err(|e|e.to_string())?;
                     let response=serde_json::from_value::<SearchResponse>(serde_json::to_value(response).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                    if context.browser.lock().unwrap().owns(&provider,epoch) {
+                        let mut metrics=context.metrics.lock().unwrap();
+                        if context.generation.load(Ordering::SeqCst)==generation && metrics.search_first_response_ms.is_none() {metrics.search_first_response_ms=metrics.search_started.map(|t|t.elapsed().as_millis());}
+                    }
                     if !response.errors.is_empty() { return Err(response.errors.iter().map(ToString::to_string).collect::<Vec<_>>().join(" · ")); }
                     Ok::<_,String>((response.results,response.next_pages.get(&provider).copied()))
                 }.await;
@@ -893,7 +919,7 @@ impl Context {
                     *context.media.lock().unwrap()=items;
                     *context.next_pages.lock().unwrap()=next;
                     ui.set_status(format!("{} source records · One bounded page per source. Previous pages can be fetched again.",context.media.lock().unwrap().len()).into());
-                    { let mut metrics=context.metrics.lock().unwrap(); if metrics.search_first_response_ms.is_none() {metrics.search_first_response_ms=metrics.search_started.map(|t|t.elapsed().as_millis());} metrics.results=context.media.lock().unwrap().len(); }
+                    context.metrics.lock().unwrap().results=context.media.lock().unwrap().len();
                     context.browsing_controls();
                     context.render(generation);
                 });
@@ -3081,7 +3107,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         std::fs::write(
             path,
-            serde_json::to_string_pretty(&*context.metrics.lock().unwrap())?,
+            serde_json::to_string_pretty(&context.metrics.lock().unwrap().report()?)?,
         )?;
     }
     drop(ui);
@@ -3326,6 +3352,16 @@ fn download(context: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn benchmark_payload_distinguishes_bytes_decoded_and_ui_boundaries() {
+        let report=Metrics::default().report().unwrap();
+        assert_eq!(report["schema_version"],2);
+        assert!(report["search_first_thumbnail_bytes_ms"].is_null());
+        assert!(report["metric_definitions"]["search_first_response_ms"].as_str().unwrap().contains("before UI delivery"));
+        assert!(report["metric_definitions"]["search_first_thumbnail_bytes_ms"].as_str().unwrap().contains("before decoding"));
+        assert!(report["metric_definitions"]["search_first_thumbnail_ms"].as_str().unwrap().contains("decoded"));
+        assert!(report.get("search_started").is_none());
+    }
     #[test]
     fn thumbnail_rejects_untrusted_non_images() {
         assert!(decode_thumbnail(b"not an image").is_err());

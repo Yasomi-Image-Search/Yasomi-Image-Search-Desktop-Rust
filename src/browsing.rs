@@ -24,6 +24,9 @@ pub struct Browser {
     epoch: u64,
 }
 impl Browser {
+    pub fn owns(&self, provider: &str, epoch: u64) -> bool {
+        self.windows.get(provider).is_some_and(|window|window.busy && window.epoch==epoch)
+    }
     pub fn new(query: String, safe_only: bool, excluded_tags: Vec<String>) -> Self {
         Self {
             query,

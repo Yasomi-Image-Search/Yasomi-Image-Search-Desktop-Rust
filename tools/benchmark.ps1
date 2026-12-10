@@ -28,6 +28,14 @@ if ($process.ExitCode -ne 0) { throw "Native smoke exited with code $($process.E
     renderer = 'winit-software'
     workload = 'Openverse moon: safe first-page search (20), thumbnail, viewer, favorite, collection, permitted original download, backup export/restore, local history'
     workload_id = 'yasomi-openverse-moon-full-v1'
+    metric_schema_version = 2
+    metric_definitions = [ordered]@{
+        os_window_handle_ready_ms = 'first observed nonzero OS window handle, relative to process launch; not first paint'
+        total_workload_ms = 'process launch through awaited successful complete workflow exit, including network and controller settle waits'
+        sampled_peak_working_set_bytes = 'maximum process working set observed at approximately 20ms intervals; not GPU memory'
+        sampled_cpu_ms = 'process total CPU time at successful exit'
+        application = 'application boundaries are defined in application.metric_definitions; historical decoded thumbnail timing is not a bytes-arrival comparison'
+    }
     executable = $binary
     source_commit = (git rev-parse HEAD)
     runner_os = $env:RUNNER_OS
