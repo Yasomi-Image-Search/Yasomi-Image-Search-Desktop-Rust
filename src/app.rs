@@ -981,8 +981,10 @@ impl Context {
             ui.set_viewer_key(media.key().into());
             ui.set_creator_available(crate::media_details::creator_url(&media).is_some());
             ui.set_viewer_source_available(!media.source_url.is_empty());
-            ui.set_viewer_download_allowed(crate::downloads::download_permitted(&media) && media.original_url.is_some());
-            let reported=crate::media_details::reported(&media);
+            ui.set_viewer_download_allowed(
+                crate::downloads::download_permitted(&media) && media.original_url.is_some(),
+            );
+            let reported = crate::media_details::reported(&media);
             ui.set_viewer_title(media.title.into());
             ui.set_viewer_detail(
                 format!(
@@ -1473,7 +1475,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_view(move |index| ctx.view(index.max(0) as usize));
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_media_action(move |key,revision,action| {
         if !ctx.require_preferences() || revision.as_str()!=ctx.generation.load(Ordering::SeqCst).to_string() {ctx.status("This result menu belongs to an earlier page. Open the current result's menu again.");return;}
         let Some(index)=ctx.media.lock().unwrap().iter().position(|m|m.key()==key.as_str()) else {ctx.status("This result is no longer on the current page.");return;};
@@ -1489,11 +1491,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             _=>{}
         }
     });
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_open_creator(move || {
-        if !ctx.require_preferences() {return;}
-        let media=ctx.media.lock().unwrap().get(*ctx.viewer.lock().unwrap()).cloned();
-        if let Some(url)=media.as_ref().and_then(crate::media_details::creator_url) {ctx.runtime.spawn_blocking(move||{let _=open::that(url);});} else {ctx.status("No public creator URL was reported.");}
+        if !ctx.require_preferences() {
+            return;
+        }
+        let media = ctx
+            .media
+            .lock()
+            .unwrap()
+            .get(*ctx.viewer.lock().unwrap())
+            .cloned();
+        if let Some(url) = media.as_ref().and_then(crate::media_details::creator_url) {
+            ctx.runtime.spawn_blocking(move || {
+                let _ = open::that(url);
+            });
+        } else {
+            ctx.status("No public creator URL was reported.");
+        }
     });
     let ctx = context.clone();
     ui.on_next_media(move |direction| {

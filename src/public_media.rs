@@ -37,7 +37,11 @@ fn unsigned(value: &Value, max: u64, positive: bool) -> bool {
             .is_some_and(|n| n <= max && (!positive || n > 0))
 }
 pub fn public_link(value: &Value) -> Option<&str> {
-    if url(value, false) { value.as_str() } else { None }
+    if url(value, false) {
+        value.as_str()
+    } else {
+        None
+    }
 }
 fn metadata(provider: &str, value: &Value) -> bool {
     let Some(fields) = value.as_object() else {
