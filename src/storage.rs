@@ -918,7 +918,7 @@ mod tests {
         );
         assert_eq!(
             db.query_row("SELECT count(*) FROM collection_covers", [], |r| r
-                .get::<_, usize>(0))
+                .get::<_, i64>(0))
                 .unwrap(),
             0
         );
