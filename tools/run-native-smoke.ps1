@@ -1,6 +1,6 @@
 param(
     [string]$Executable = 'target/release/yasomi-desktop.exe',
-    [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke','keyboard-smoke','shutdown-smoke')][string]$Mode = 'smoke-test',
+    [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke','keyboard-smoke','shutdown-smoke','offline-smoke','corrupt-store-smoke','future-store-smoke')][string]$Mode = 'smoke-test',
     [ValidateSet('winit-software','winit-femtovg','platform-default')][string]$Renderer = 'winit-software',
     [string]$Snapshot,
     [string]$Metrics,
@@ -78,7 +78,7 @@ public static class NativeMenuProbe {
         } while ([DateTime]::UtcNow -lt $deadline)
         if (-not $activated) { throw 'Owned native context-menu popup was not found.' }
     }
-    $limit = if ($Mode -eq 'shutdown-smoke') { 12000 } else { 60000 }
+    $limit = if ($Mode -eq 'shutdown-smoke') { 12000 } elseif ($Mode -eq 'offline-smoke') { 75000 } else { 60000 }
     if (-not $process.WaitForExit($limit)) { throw "Native $Mode exceeded $($limit / 1000) seconds." }
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "Native $Mode failed with exit $($process.ExitCode)." }

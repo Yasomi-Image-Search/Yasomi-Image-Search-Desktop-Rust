@@ -182,6 +182,9 @@ pub fn isolated_run() -> bool {
                 | "--settings-smoke"
                 | "--keyboard-smoke"
                 | "--shutdown-smoke"
+                | "--offline-smoke"
+                | "--corrupt-store-smoke"
+                | "--future-store-smoke"
         )
     })
 }

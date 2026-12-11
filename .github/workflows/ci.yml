@@ -201,6 +201,33 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: desktop
         run: ./tools/run-native-smoke.ps1 -Mode library-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-library.png
+      - name: Native corrupted database preservation and explicit retry (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode corrupt-store-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-corrupt-store.png
+      - name: Native newer database preservation and explicit retry (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode future-store-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-future-store.png
+      - name: Native corrupted database preservation and explicit retry (Linux X11)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --corrupt-store-smoke --no-system-fonts --snapshot docs/screenshots/ci-corrupt-store.png
+      - name: Native newer database preservation and explicit retry (Linux X11)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --future-store-smoke --no-system-fonts --snapshot docs/screenshots/ci-future-store.png
+      - name: Native actual offline search and failed-page retry (Linux network namespace)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: sudo -E unshare --net -- timeout 75s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --offline-smoke --no-system-fonts --snapshot docs/screenshots/ci-offline.png
+      - name: Native scrolling and preset restore in a 256 MiB cgroup (Linux X11)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+          grep -qw memory /sys/fs/cgroup/cgroup.controllers
+          sudo systemd-run --scope -p MemoryMax=256M -p MemorySwapMax=0 timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --browsing-smoke --no-system-fonts --snapshot docs/screenshots/ci-browsing-memory256.png
       - name: Native local history privacy and multi-image post navigation (Linux X11)
         if: runner.os == 'Linux'
         working-directory: desktop
@@ -272,6 +299,9 @@ jobs:
             desktop/docs/screenshots/ci-settings*
             desktop/docs/screenshots/ci-keyboard.png
             desktop/docs/screenshots/ci-system-motion*
+            desktop/docs/screenshots/ci-corrupt-store*.png
+            desktop/docs/screenshots/ci-future-store*.png
+            desktop/docs/screenshots/ci-offline.png
             desktop/docs/screenshots/accessibility-settings.png
             desktop/docs/benchmarks/ci-*.json
             desktop/target/release/provenance.json
