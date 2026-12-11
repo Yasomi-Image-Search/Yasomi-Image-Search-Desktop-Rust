@@ -1,10 +1,11 @@
 # Native robustness evidence
 
 All execution is on GitHub Actions. A build or unit test is not a substitute for
-the corresponding controller, graphical or resource-limited workflow. The new
-workflow additions below require their own successful run; until then they are
-configured checks, not observed passes. Main `366d422` remains the fully verified
-curated Engine906 / Serde230 checkpoint in run `48638270656`.
+the corresponding controller, graphical or resource-limited workflow. Every check
+below passed in [run 48764374342](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Desktop-Rust/actions/runs/48764374342)
+at `e4fd02ea18ad7dbe4331c5c9698f4f7e6f7b1f4d`, now integrated to main. That run also
+passed all existing Windows/Linux unit, lint, release, renderer, live/benchmark,
+audit and secret checks with curated Engine906 / Serde230.
 
 | Check | Concrete assertion and scope |
 | --- | --- |

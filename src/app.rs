@@ -724,10 +724,11 @@ impl Context {
             .map(|(id, w)| crate::BrowseRow {
                 id: id.clone().into(),
                 detail: format!(
-                    "{} · page {}{}{}",
+                    "{} · {}{}{}{}",
                     id,
-                    w.page,
+                    if w.page==0 {"No successful page".to_owned()} else {format!("page {}",w.page)},
                     if w.busy { " · loading" } else { "" },
+                    w.failed.map(|page|format!(" · failed page {page}")).unwrap_or_default(),
                     if w.error.is_empty() {
                         String::new()
                     } else {
@@ -908,7 +909,7 @@ impl Context {
                         let mut metrics=context.metrics.lock().unwrap();
                         if context.generation.load(Ordering::SeqCst)==generation && metrics.search_first_response_ms.is_none() {metrics.search_first_response_ms=metrics.search_started.map(|t|t.elapsed().as_millis());}
                     }
-                    if !response.errors.is_empty() { return Err(response.errors.iter().map(ToString::to_string).collect::<Vec<_>>().join(" · ")); }
+                    if !response.errors.is_empty() { return Err(response.errors.iter().map(|error|error.get("message").and_then(|message|message.as_str()).or_else(||error.as_str()).unwrap_or("Provider request failed")).collect::<Vec<_>>().join(" · ")); }
                     Ok::<_,String>((response.results,response.next_pages.get(&provider).copied()))
                 }.await;
                 let _=context.ui.clone().upgrade_in_event_loop(move |ui| {
@@ -2342,6 +2343,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     drop(browser);
                     assert!(ctx.media.lock().unwrap().is_empty());
                     assert!(storage::search_history("").unwrap().is_empty());
+                    let row=ui.get_browse_rows().row_data(0).expect("failed provider row");
+                    assert!(row.detail.contains("No successful page"));assert!(row.detail.contains("failed page 1"));assert!(!row.detail.contains("{\""),"Raw provider protocol JSON leaked into error copy");
                     if let Some(snapshot) = snapshot_argument() {
                         save_snapshot(&ui, &snapshot).expect("actual offline retry snapshot");
                     }
