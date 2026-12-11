@@ -2222,51 +2222,134 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let library_timer = slint::Timer::default();
     let keyboard_timer = slint::Timer::default();
     if let Some(original) = storage_fixture {
-        let ctx=context.clone();let phase=std::cell::Cell::new(0u8);let started=std::time::Instant::now();
-        presentation_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move|| {
-            let Some(ui)=ctx.ui.upgrade() else {return;};
-            assert!(started.elapsed()<Duration::from_secs(20),"Storage failure/retry fixture phase {}: {}",phase.get(),ui.get_status());
-            if phase.get()==0 && ui.get_preferences_failed() {
-                assert!(!ctx.startup.is_ready());assert!(!ui.get_preferences_ready());
-                ui.set_query("must-not-be-recorded-with-unreadable-policy".into());ui.invoke_search();ui.invoke_save_settings();ui.invoke_connect_account();
-                assert!(ctx.current_query.lock().unwrap().is_empty());assert!(!ui.get_busy());
-                let path=storage::data_dir().unwrap().join("desktop.db");let preserved=path.with_extension("preserved");
-                assert_eq!(std::fs::read(&path).unwrap(),original,"Failed startup altered the existing database");
-                assert!(!preserved.exists(),"Unexpected prior fixture file; refusing to overwrite");
-                if let Some(snapshot)=snapshot_argument() {save_snapshot(&ui,&snapshot.with_extension("blocked.png")).expect("blocked policy snapshot");}
-                // This simulates explicit user recovery on an isolated seeded file.
-                // Production startup never renames or deletes an unreadable database.
-                std::fs::rename(&path,&preserved).unwrap();
-                ui.invoke_retry_preferences();ui.invoke_search();assert!(ctx.current_query.lock().unwrap().is_empty());phase.set(1);
-            } else if phase.get()==1 && ctx.startup.is_ready() {
-                assert!(ui.get_preferences_ready());assert!(!ui.get_preferences_failed());
-                assert_eq!(std::fs::read(storage::data_dir().unwrap().join("desktop.preserved")).unwrap(),original);
-                assert!(storage::search_history("").unwrap().is_empty());
-                if let Some(snapshot)=snapshot_argument() {save_snapshot(&ui,&snapshot).expect("recovered startup snapshot");}
-                let _=ui.hide();let _=slint::quit_event_loop();
-            }
-        });
+        let ctx = context.clone();
+        let phase = std::cell::Cell::new(0u8);
+        let started = std::time::Instant::now();
+        presentation_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "Storage failure/retry fixture phase {}: {}",
+                    phase.get(),
+                    ui.get_status()
+                );
+                if phase.get() == 0 && ui.get_preferences_failed() {
+                    assert!(!ctx.startup.is_ready());
+                    assert!(!ui.get_preferences_ready());
+                    ui.set_query("must-not-be-recorded-with-unreadable-policy".into());
+                    ui.invoke_search();
+                    ui.invoke_save_settings();
+                    ui.invoke_connect_account();
+                    assert!(ctx.current_query.lock().unwrap().is_empty());
+                    assert!(!ui.get_busy());
+                    let path = storage::data_dir().unwrap().join("desktop.db");
+                    let preserved = path.with_extension("preserved");
+                    assert_eq!(
+                        std::fs::read(&path).unwrap(),
+                        original,
+                        "Failed startup altered the existing database"
+                    );
+                    assert!(
+                        !preserved.exists(),
+                        "Unexpected prior fixture file; refusing to overwrite"
+                    );
+                    if let Some(snapshot) = snapshot_argument() {
+                        save_snapshot(&ui, &snapshot.with_extension("blocked.png"))
+                            .expect("blocked policy snapshot");
+                    }
+                    // This simulates explicit user recovery on an isolated seeded file.
+                    // Production startup never renames or deletes an unreadable database.
+                    std::fs::rename(&path, &preserved).unwrap();
+                    ui.invoke_retry_preferences();
+                    ui.invoke_search();
+                    assert!(ctx.current_query.lock().unwrap().is_empty());
+                    phase.set(1);
+                } else if phase.get() == 1 && ctx.startup.is_ready() {
+                    assert!(ui.get_preferences_ready());
+                    assert!(!ui.get_preferences_failed());
+                    assert_eq!(
+                        std::fs::read(storage::data_dir().unwrap().join("desktop.preserved"))
+                            .unwrap(),
+                        original
+                    );
+                    assert!(storage::search_history("").unwrap().is_empty());
+                    if let Some(snapshot) = snapshot_argument() {
+                        save_snapshot(&ui, &snapshot).expect("recovered startup snapshot");
+                    }
+                    let _ = ui.hide();
+                    let _ = slint::quit_event_loop();
+                }
+            },
+        );
     }
-    if std::env::args().any(|a|a=="--offline-smoke") {
-        let ctx=context.clone();let phase=std::cell::Cell::new(0u8);let started=std::time::Instant::now();
-        presentation_timer.start(slint::TimerMode::Repeated,Duration::from_millis(150),move|| {
-            let Some(ui)=ctx.ui.upgrade() else {return;};
-            assert!(started.elapsed()<Duration::from_secs(65),"Offline fixture phase {}: {}",phase.get(),ui.get_status());
-            if !ctx.startup.is_ready() {return;}
-            let idle=ctx.browser.lock().unwrap().windows.get("openverse").is_some_and(|window|!window.busy);
-            if phase.get()==0 {ui.invoke_select_provider("openverse".into());ui.set_private_mode(true);ui.set_query("offline controller fixture".into());ui.invoke_search();phase.set(1);}
-            else if !ui.get_busy() && idle && phase.get()==1 {
-                let browser=ctx.browser.lock().unwrap();let window=&browser.windows["openverse"];
-                assert_eq!(window.failed,Some(1));assert!(!window.error.is_empty());assert!(ctx.media.lock().unwrap().is_empty());drop(browser);
-                ui.set_query("edited offline criteria without submitting".into());ui.set_show_source_pages(true);ui.invoke_browse_provider("openverse".into(),"retry".into());phase.set(2);
-            } else if !ui.get_busy() && idle && phase.get()==2 {
-                let browser=ctx.browser.lock().unwrap();let window=&browser.windows["openverse"];
-                assert_eq!(browser.query,"offline controller fixture");assert_eq!(window.requests,2);assert_eq!(window.failed,Some(1));assert!(window.next.is_none());assert!(!window.error.is_empty());drop(browser);
-                assert!(ctx.media.lock().unwrap().is_empty());assert!(storage::search_history("").unwrap().is_empty());
-                if let Some(snapshot)=snapshot_argument() {save_snapshot(&ui,&snapshot).expect("actual offline retry snapshot");}
-                let _=ui.hide();let _=slint::quit_event_loop();
-            }
-        });
+    if std::env::args().any(|a| a == "--offline-smoke") {
+        let ctx = context.clone();
+        let phase = std::cell::Cell::new(0u8);
+        let started = std::time::Instant::now();
+        presentation_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(150),
+            move || {
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(65),
+                    "Offline fixture phase {}: {}",
+                    phase.get(),
+                    ui.get_status()
+                );
+                if !ctx.startup.is_ready() {
+                    return;
+                }
+                let idle = ctx
+                    .browser
+                    .lock()
+                    .unwrap()
+                    .windows
+                    .get("openverse")
+                    .is_some_and(|window| !window.busy);
+                if phase.get() == 0 {
+                    ui.invoke_select_provider("openverse".into());
+                    ui.set_private_mode(true);
+                    ui.set_query("offline controller fixture".into());
+                    ui.invoke_search();
+                    phase.set(1);
+                } else if !ui.get_busy() && idle && phase.get() == 1 {
+                    let browser = ctx.browser.lock().unwrap();
+                    let window = &browser.windows["openverse"];
+                    assert_eq!(window.failed, Some(1));
+                    assert!(!window.error.is_empty());
+                    assert!(ctx.media.lock().unwrap().is_empty());
+                    drop(browser);
+                    ui.set_query("edited offline criteria without submitting".into());
+                    ui.set_show_source_pages(true);
+                    ui.invoke_browse_provider("openverse".into(), "retry".into());
+                    phase.set(2);
+                } else if !ui.get_busy() && idle && phase.get() == 2 {
+                    let browser = ctx.browser.lock().unwrap();
+                    let window = &browser.windows["openverse"];
+                    assert_eq!(browser.query, "offline controller fixture");
+                    assert_eq!(window.requests, 2);
+                    assert_eq!(window.failed, Some(1));
+                    assert!(window.next.is_none());
+                    assert!(!window.error.is_empty());
+                    drop(browser);
+                    assert!(ctx.media.lock().unwrap().is_empty());
+                    assert!(storage::search_history("").unwrap().is_empty());
+                    if let Some(snapshot) = snapshot_argument() {
+                        save_snapshot(&ui, &snapshot).expect("actual offline retry snapshot");
+                    }
+                    let _ = ui.hide();
+                    let _ = slint::quit_event_loop();
+                }
+            },
+        );
     }
     if std::env::args().any(|a| a == "--keyboard-smoke") {
         let ctx = context.clone();
@@ -3227,18 +3310,27 @@ fn snapshot_argument() -> Option<std::path::PathBuf> {
         .find(|a| a[0] == "--snapshot")
         .map(|a| a[1].clone().into())
 }
-fn prepare_storage_fixture() -> Result<Option<Vec<u8>>,Box<dyn std::error::Error>> {
-    let corrupt=std::env::args().any(|a|a=="--corrupt-store-smoke");
-    if !corrupt && !std::env::args().any(|a|a=="--future-store-smoke") {return Ok(None);}
+fn prepare_storage_fixture() -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
+    let corrupt = std::env::args().any(|a| a == "--corrupt-store-smoke");
+    if !corrupt && !std::env::args().any(|a| a == "--future-store-smoke") {
+        return Ok(None);
+    }
     assert!(storage::isolated_run());
-    let directory=storage::data_dir()?;std::fs::create_dir_all(&directory)?;
-    let path=directory.join("desktop.db");
-    if path.exists() {return Err("Unexpected existing fixture database; refusing to overwrite".into());}
+    let directory = storage::owned_fixture_directory()?;
+    std::fs::create_dir_all(&directory)?;
+    let path = directory.join("desktop.db");
+    if path.exists() {
+        return Err("Unexpected existing fixture database; refusing to overwrite".into());
+    }
     if corrupt {
         use std::io::Write;
-        std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?.write_all(b"Synthetic corrupt SQLite fixture; preserve these bytes.")?;
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)?
+            .write_all(b"Synthetic corrupt SQLite fixture; preserve these bytes.")?;
     } else {
-        let db=rusqlite::Connection::open(&path)?;
+        let db = rusqlite::Connection::open(&path)?;
         db.execute_batch("CREATE TABLE future_sentinel(value TEXT); INSERT INTO future_sentinel VALUES('Preserve future data'); PRAGMA user_version=999;")?;
     }
     Ok(Some(std::fs::read(path)?))

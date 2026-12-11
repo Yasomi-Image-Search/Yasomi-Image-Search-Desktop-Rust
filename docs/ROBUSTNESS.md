@@ -15,8 +15,12 @@ curated Engine906 / Serde230 checkpoint in run `48638270656`.
 | `--offline-smoke` in a Linux network namespace | No external network route is available to the app process. A real Openverse engine request produces a visible source failure and page-1 retry; editing unsubmitted criteria does not change the committed query. No fake response is substituted; private history remains empty |
 | Browsing under a Linux cgroup | Require cgroup v2 memory support; constrain the app and Xvfb together to 256 MiB with no swap, then run the synthetic scrolling/preset controller. This is a configured process-group limit, not a sampled peak-memory figure or a physical low-end-machine benchmark |
 
-The seeded database fixtures use only their process-specific temporary directory,
-refuse to overwrite an existing file, and retain the original seeded bytes during
+All fixture modes allocate a fresh temporary directory with exclusive creation,
+an owner-PID marker, and Unix mode 0700. Fault injection checks that marker before
+writing, even when the released executable is invoked outside CI; it cannot fall
+back to the normal user-data directory. A dedicated test checks distinct owned
+directories, marker/permissions and existing-data preservation. The seeded
+database fixtures refuse to overwrite an existing file and retain original bytes during
 recovery. Normal startup does not automatically rename or delete unreadable data.
 The offline namespace and memory scope affect only hosted test processes; no host
 network configuration or developer-machine resource setting is changed.

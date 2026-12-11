@@ -190,13 +190,40 @@ pub fn isolated_run() -> bool {
 }
 pub fn data_dir() -> Result<PathBuf, String> {
     if isolated_run() {
-        return Ok(std::env::temp_dir()
-            .join("yasomi-native-smoke")
-            .join(std::process::id().to_string()));
+        static FIXTURE_DIRECTORY: std::sync::OnceLock<Result<PathBuf,String>>=std::sync::OnceLock::new();
+        return FIXTURE_DIRECTORY.get_or_init(||create_fixture_directory(&std::env::temp_dir())).clone();
     }
     directories::ProjectDirs::from("org", "Yasomi", "Yasomi")
         .map(|p| p.data_local_dir().to_owned())
         .ok_or_else(|| "No local application data directory is available".into())
+}
+fn fixture_marker() -> String {
+    format!("Yasomi isolated native fixture v1\nowner_pid={}\n",std::process::id())
+}
+fn create_fixture_directory(parent:&Path) -> Result<PathBuf,String> {
+    use std::io::Write;
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+    for attempt in 0..32 {
+        let directory=parent.join(format!("yasomi-native-fixture-{}-{stamp}-{attempt}",std::process::id()));
+        match std::fs::create_dir(&directory) {
+            Ok(())=>{
+                #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;std::fs::set_permissions(&directory,std::fs::Permissions::from_mode(0o700)).map_err(|e|e.to_string())?;}
+                let mut marker=std::fs::OpenOptions::new().create_new(true).write(true).open(directory.join(".yasomi-fixture-owner")).map_err(|e|e.to_string())?;
+                marker.write_all(fixture_marker().as_bytes()).map_err(|e|e.to_string())?;
+                marker.sync_all().map_err(|e|e.to_string())?;
+                return Ok(directory);
+            }
+            Err(error) if error.kind()==std::io::ErrorKind::AlreadyExists=>continue,
+            Err(error)=>return Err(format!("Could not create fresh owned fixture directory: {error}")),
+        }
+    }
+    Err("Could not allocate a fresh owned fixture directory".into())
+}
+pub fn owned_fixture_directory() -> Result<PathBuf,String> {
+    if !isolated_run() {return Err("Fixture mutation is unavailable in normal application mode".into());}
+    let directory=data_dir()?;
+    if std::fs::read_to_string(directory.join(".yasomi-fixture-owner")).map_err(|e|e.to_string())?!=fixture_marker() {return Err("Fixture directory ownership marker does not match this process".into());}
+    Ok(directory)
 }
 
 fn connection() -> Result<Connection, String> {
@@ -771,6 +798,21 @@ fn metadata_permitted(provider: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fixture_directories_are_fresh_owned_and_do_not_reuse_existing_data() {
+        let parent=std::env::temp_dir();
+        let first=super::create_fixture_directory(&parent).unwrap();
+        let sentinel=first.join("existing-user-data");std::fs::write(&sentinel,b"preserve").unwrap();
+        let second=super::create_fixture_directory(&parent).unwrap();assert_ne!(first,second);
+        for directory in [&first,&second] {
+            assert_eq!(std::fs::read_to_string(directory.join(".yasomi-fixture-owner")).unwrap(),super::fixture_marker());
+            assert!(directory.starts_with(&parent));
+            #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;assert_eq!(std::fs::metadata(directory).unwrap().permissions().mode()&0o777,0o700);}
+        }
+        assert_eq!(std::fs::read(&sentinel).unwrap(),b"preserve");
+        std::fs::remove_file(sentinel).unwrap();
+        for directory in [first,second] {std::fs::remove_file(directory.join(".yasomi-fixture-owner")).unwrap();std::fs::remove_dir(directory).unwrap();}
+    }
     #[test]
     fn network_and_glass_preferences_roundtrip_and_reject_out_of_range_values() {
         let mut p = Preferences {
