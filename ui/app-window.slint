@@ -281,8 +281,7 @@ export component AppWindow inherits Window {
         }
         VerticalLayout {
             opacity:0;
-            states [entered when root.page-ready : {opacity:1;}]
-            transitions [in entered : {animate opacity {duration:root.effective-reduced-motion?0ms:150ms;easing:ease-out;}}]
+            states [entered when root.page-ready : {opacity:1;in {animate opacity {duration:root.effective-reduced-motion?0ms:150ms;easing:ease-out;}}}]
             padding: root.page == 0 ? 30px : 20px; spacing: root.page == 0 ? 18px : 8px;
             HorizontalLayout {
                 Text { text: root.page == 0 ? "DISCOVER / SOURCES" : "YOUR SPACE / " + root.heading; color: Theme.light ? #5b21b6 : #a78bfa; font-size: 11px; vertical-alignment: center; }

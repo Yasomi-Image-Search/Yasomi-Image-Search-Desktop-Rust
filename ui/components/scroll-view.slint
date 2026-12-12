@@ -5,11 +5,13 @@ component ScrollRail inherits Rectangle {
     in property <length> page;
     in property <length> maximum;
     in-out property <length> value;
-    property <length> track: horizontal ? width : height;
-    property <length> thumb-size: min(track,max(28px,track*page/max(1px,page+maximum)));
-    property <length> travel: max(1px,track-thumb-size);
+    property <length> track: horizontal ? self.width : self.height;
+    property <length> thumb-size: min(track,max(28px,track*(page/max(1px,page+maximum))));
+    property <length> travel: max(1px,track - thumb-size);
     visible: maximum > 0px;
     border-radius: 6px;
+    border-width:keys.has-focus?2px:1px;
+    border-color:keys.has-focus?Theme.focus:Theme.border;
     background: Theme.surface;
     Rectangle {
         x: root.horizontal ? -root.value/max(1px,root.maximum)*root.travel : 2px;
@@ -26,19 +28,19 @@ component ScrollRail inherits Rectangle {
         pointer-event(event) => {
             if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
                 self.origin=root.horizontal?self.mouse-x:self.mouse-y;
-                root.value=-clamp((self.origin-root.thumb-size/2)/root.travel*root.maximum,0px,root.maximum);
+                root.value=-max(0px,min(root.maximum,((self.origin - root.thumb-size/2)/root.travel)*root.maximum));
                 self.initial=root.value;
             }
         }
-        moved => {if self.pressed {root.value=clamp(self.initial-((root.horizontal?self.mouse-x:self.mouse-y)-self.origin)/root.travel*root.maximum,-root.maximum,0px);}}
-        scroll-event(event) => {root.value=clamp(root.value+(root.horizontal?event.delta-x:event.delta-y),-root.maximum,0px);return accept;}
+        moved => {if self.pressed {root.value=max(-root.maximum,min(0px,self.initial - (((root.horizontal?self.mouse-x:self.mouse-y) - self.origin)/root.travel)*root.maximum));}}
+        scroll-event(event) => {root.value=max(-root.maximum,min(0px,root.value+(root.horizontal?event.delta-x:event.delta-y)));return accept;}
     }
     accessible-role: button;
     accessible-label: root.horizontal?"Scroll horizontally; arrow keys adjust":"Scroll vertically; arrow keys adjust";
-    accessible-action-default => {root.value=max(-root.maximum,root.value-root.page);}
+    accessible-action-default => {root.value=max(-root.maximum,root.value - root.page);}
     forward-focus:keys;
     keys := FocusScope {key-pressed(event)=>{
-        if event.text==Key.DownArrow || event.text==Key.RightArrow {root.value=max(-root.maximum,root.value-48px);return accept;}
+        if event.text==Key.DownArrow || event.text==Key.RightArrow {root.value=max(-root.maximum,root.value - 48px);return accept;}
         if event.text==Key.UpArrow || event.text==Key.LeftArrow {root.value=min(0px,root.value+48px);return accept;}
         return reject;
     }}
@@ -53,10 +55,10 @@ export component ScrollView {
     min-width:50px;min-height:36px;
     horizontal-stretch:1;vertical-stretch:1;
     flick := Flickable {
-        width:parent.width-12px;height:parent.height-12px;
+        width:parent.width - 12px;height:parent.height - 12px;
         mouse-drag-pan-enabled:false;
         @children
     }
-    ScrollRail {x:parent.width-12px;width:12px;height:parent.height-12px;page:flick.height;maximum:max(0px,flick.content-height-flick.height);value <=> flick.content-y;}
-    ScrollRail {y:parent.height-12px;height:12px;width:parent.width-12px;horizontal:true;page:flick.width;maximum:max(0px,flick.content-width-flick.width);value <=> flick.content-x;}
+    ScrollRail {x:parent.width - 12px;width:12px;height:parent.height - 12px;page:flick.height;maximum:max(0px,flick.content-height - flick.height);value <=> flick.content-y;}
+    ScrollRail {y:parent.height - 12px;height:12px;width:parent.width - 12px;horizontal:true;page:flick.width;maximum:max(0px,flick.content-width - flick.width);value <=> flick.content-x;}
 }
