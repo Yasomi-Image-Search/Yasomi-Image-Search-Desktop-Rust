@@ -1,0 +1,62 @@
+// Original Yasomi scroll chrome. Content remains a native Slint Flickable.
+import { Theme } from "../design/theme.slint";
+component ScrollRail inherits Rectangle {
+    in property <bool> horizontal: false;
+    in property <length> page;
+    in property <length> maximum;
+    in-out property <length> value;
+    property <length> track: horizontal ? width : height;
+    property <length> thumb-size: min(track,max(28px,track*page/max(1px,page+maximum)));
+    property <length> travel: max(1px,track-thumb-size);
+    visible: maximum > 0px;
+    border-radius: 6px;
+    background: Theme.surface;
+    Rectangle {
+        x: root.horizontal ? -root.value/max(1px,root.maximum)*root.travel : 2px;
+        y: root.horizontal ? 2px : -root.value/max(1px,root.maximum)*root.travel;
+        width: root.horizontal ? root.thumb-size : parent.width - 4px;
+        height: root.horizontal ? parent.height - 4px : root.thumb-size;
+        border-radius: 5px;
+        background: touch.pressed || touch.has-hover ? Theme.focus : Theme.accent;
+        animate background {duration:Theme.performance?0ms:100ms;}
+    }
+    touch := TouchArea {
+        property <length> origin;
+        property <length> initial;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                self.origin=root.horizontal?self.mouse-x:self.mouse-y;
+                root.value=-clamp((self.origin-root.thumb-size/2)/root.travel*root.maximum,0px,root.maximum);
+                self.initial=root.value;
+            }
+        }
+        moved => {if self.pressed {root.value=clamp(self.initial-((root.horizontal?self.mouse-x:self.mouse-y)-self.origin)/root.travel*root.maximum,-root.maximum,0px);}}
+        scroll-event(event) => {root.value=clamp(root.value+(root.horizontal?event.delta-x:event.delta-y),-root.maximum,0px);return accept;}
+    }
+    accessible-role: button;
+    accessible-label: root.horizontal?"Scroll horizontally; arrow keys adjust":"Scroll vertically; arrow keys adjust";
+    accessible-action-default => {root.value=max(-root.maximum,root.value-root.page);}
+    forward-focus:keys;
+    keys := FocusScope {key-pressed(event)=>{
+        if event.text==Key.DownArrow || event.text==Key.RightArrow {root.value=max(-root.maximum,root.value-48px);return accept;}
+        if event.text==Key.UpArrow || event.text==Key.LeftArrow {root.value=min(0px,root.value+48px);return accept;}
+        return reject;
+    }}
+}
+export component ScrollView {
+    out property <length> visible-width <=> flick.width;
+    out property <length> visible-height <=> flick.height;
+    in-out property <length> content-width <=> flick.content-width;
+    in-out property <length> content-height <=> flick.content-height;
+    in-out property <length> content-x <=> flick.content-x;
+    in-out property <length> content-y <=> flick.content-y;
+    min-width:50px;min-height:36px;
+    horizontal-stretch:1;vertical-stretch:1;
+    flick := Flickable {
+        width:parent.width-12px;height:parent.height-12px;
+        mouse-drag-pan-enabled:false;
+        @children
+    }
+    ScrollRail {x:parent.width-12px;width:12px;height:parent.height-12px;page:flick.height;maximum:max(0px,flick.content-height-flick.height);value <=> flick.content-y;}
+    ScrollRail {y:parent.height-12px;height:12px;width:parent.width-12px;horizontal:true;page:flick.width;maximum:max(0px,flick.content-width-flick.width);value <=> flick.content-x;}
+}

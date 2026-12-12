@@ -173,6 +173,7 @@ pub fn isolated_run() -> bool {
         matches!(
             arg.as_str(),
             "--smoke-test"
+                | "--ux-smoke"
                 | "--live-smoke"
                 | "--presentation-smoke"
                 | "--ui-automation-smoke"
@@ -576,17 +577,25 @@ pub fn account_profiles() -> Result<Vec<yasomi_engine::accounts::AccountProfile>
         .optional()
         .map_err(|e| e.to_string())?;
     match json {
-        Some(json) => serde_json::from_str(&json).map_err(|e| e.to_string()),
+        Some(json) => {
+            let mut profiles:Vec<yasomi_engine::accounts::AccountProfile>=serde_json::from_str(&json).map_err(|e|e.to_string())?;
+            if profiles.iter().any(|p|p.avatar_url.is_some()) {
+                for profile in &mut profiles {profile.avatar_url=None;}
+                save_account_profiles(&profiles)?;
+            }
+            Ok(profiles)
+        }
         None => Ok(vec![]),
     }
 }
 pub fn save_account_profiles(
     profiles: &[yasomi_engine::accounts::AccountProfile],
 ) -> Result<(), String> {
+    let mut labels=profiles.to_vec();for profile in &mut labels {profile.avatar_url=None;}
     connection()?
         .execute(
             "INSERT OR REPLACE INTO preferences(key,value) VALUES('account-profiles',?1)",
-            [serde_json::to_string(profiles).map_err(|e| e.to_string())?],
+            [serde_json::to_string(&labels).map_err(|e| e.to_string())?],
         )
         .map_err(|e| e.to_string())?;
     Ok(())

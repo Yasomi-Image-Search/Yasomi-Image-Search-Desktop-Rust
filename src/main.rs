@@ -4,6 +4,7 @@
 )]
 
 mod accounts;
+mod account_view;
 mod animation;
 mod app;
 mod browsing;
@@ -20,6 +21,7 @@ mod motion;
 mod post_images;
 mod presentation;
 mod preview_jobs;
+mod preview_animation;
 mod public_media;
 mod startup;
 mod storage;

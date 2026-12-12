@@ -1,14 +1,16 @@
-import { LineEdit, TextEdit, ScrollView, ListView, VerticalBox, HorizontalBox, CheckBox, ComboBox, Palette } from "std-widgets.slint";
+import { LineEdit, TextEdit, ListView, VerticalBox, HorizontalBox, CheckBox, ComboBox, Palette } from "std-widgets.slint";
+import { ScrollView } from "components/scroll-view.slint";
 import { Theme } from "design/theme.slint";
 import { Action, GlassPanel } from "components/controls.slint";
 export struct ProviderCard { id: string, badge:string, name: string, category: string, status: string, usable: bool }
-export struct MediaCard { index: int, key:string, revision:string, downloadable:bool, source-available:bool, title: string, subtitle: string, thumbnail: image, favorite: bool, px: float, py: float, card-width: float, card-height: float }
+export struct MediaCard { index: int, key:string, revision:string, downloadable:bool, source-available:bool, loading:bool, title: string, subtitle: string, thumbnail: image, favorite: bool, px: float, py: float, card-width: float, card-height: float }
 export struct ProviderRow { cards: [ProviderCard] }
 export struct MediaRow { cards: [MediaCard] }
 export struct DownloadCard { index:int, title:string, detail:string, progress:float, active:bool, retryable:bool }
 export struct SectionHeader {title:string,px:float,py:float}
 export struct BrowseRow {id:string,detail:string,previous:bool,next:bool,retry:bool}
 export struct CollectionCard {name:string,detail:string,cover:image}
+export struct AccountCard {id:string,title:string,detail:string,preview:image,board:bool}
 export component AppWindow inherits Window {
     title: "Yasomi · Image discovery";
     icon: @image-url("../assets/logo.png");
@@ -22,7 +24,18 @@ export component AppWindow inherits Window {
     callback select-suggestion(string);
     changed query => {root.suggest-history();}
     changed private-mode => {root.suggest-history();}
-    changed page => {root.suggest-history();}
+    changed page => {root.suggest-history();root.prepare-page-transition();}
+    callback prepare-page-transition;
+    in-out property <bool> page-ready:true;
+    in-out property <int> pinterest-accounts:0;
+    in-out property <string> account-profile;
+    in-out property <image> account-avatar;
+    in property <[AccountCard]> account-cards;
+    in-out property <int> account-local-page:0;
+    in-out property <bool> account-local-more:false;
+    callback account-turn(int);
+    callback account-open(string,bool);
+    callback report-content;
     in-out property <string> heading: "Find your next inspiration.";
     in-out property <string> status: "Loading saved privacy and provider preferences…";
     in-out property <bool> preferences-ready: false;
@@ -267,6 +280,9 @@ export component AppWindow inherits Window {
             }
         }
         VerticalLayout {
+            opacity:0;
+            states [entered when root.page-ready : {opacity:1;}]
+            transitions [in entered : {animate opacity {duration:root.effective-reduced-motion?0ms:150ms;easing:ease-out;}}]
             padding: root.page == 0 ? 30px : 20px; spacing: root.page == 0 ? 18px : 8px;
             HorizontalLayout {
                 Text { text: root.page == 0 ? "DISCOVER / SOURCES" : "YOUR SPACE / " + root.heading; color: Theme.light ? #5b21b6 : #a78bfa; font-size: 11px; vertical-alignment: center; }
@@ -279,6 +295,10 @@ export component AppWindow inherits Window {
                 Action {label:"Open local data folder";require-ready:false;activated=>{root.open-data-directory();}}
             }
             Text { text: root.status; color: Theme.muted; font-size: 13px; wrap: word-wrap; min-height: 32px; }
+            if !root.preferences-ready && !root.preferences-failed : Image {source:@image-url("../assets/splash.svg");height:110px;image-fit:contain;}
+            if root.busy && root.media-cards.length==0 : HorizontalLayout {height:140px;spacing:12px;
+                for index in 3 : GlassPanel {horizontal-stretch:1;VerticalLayout {padding:12px;Rectangle {background:Theme.hover;border-radius:10px;vertical-stretch:1;}Rectangle {height:10px;background:Theme.border;border-radius:5px;}Rectangle {height:10px;width:65%;background:Theme.border;border-radius:5px;}}}
+            }
             if root.preference-write-failed : Text {text:root.preference-save-status;color:Theme.focus;wrap:word-wrap;font-size:12px;}
             if page == 0 : GlassPanel {
                 height: 122px;
@@ -334,12 +354,12 @@ export component AppWindow inherits Window {
                                     Text { text: item.name; color: Theme.text; font-size: 17px; font-weight: 600;overflow:elide; }
                                 }
                                 Text { text: item.category; color: Theme.muted; font-size: 11px; }
-                                Text { text: item.status + "   →"; color: Theme.light ? #5b21b6 : (item.usable ? #a78bfa : Theme.muted); font-size: 11px; }
+                                Text { text: (item.id=="pinterest" && root.pinterest-accounts>0 ? root.pinterest-accounts+" connected · " : "")+item.status + "   →"; color: Theme.light ? #5b21b6 : (item.usable ? #a78bfa : Theme.muted); font-size: 11px; }
                             }
                             TouchArea { enabled:root.preferences-ready;clicked => { root.select-provider(item.id); } }
                             forward-focus: provider-focus;
                             provider-focus := FocusScope { key-pressed(event) => { if root.preferences-ready && (event.text == "\n" || event.text == " ") { root.select-provider(item.id); return accept; } return reject; } }
-                            accessible-role: button; accessible-label: item.name + ", " + item.status;
+                            accessible-role: button; accessible-label: item.name + ", " + item.status+(item.id=="pinterest" && root.pinterest-accounts>0?", connected accounts: "+root.pinterest-accounts:"");
                             accessible-id: "provider-" + item.id;
                             accessible-enabled:root.preferences-ready;
                             accessible-action-default => {if root.preferences-ready {root.select-provider(item.id);}}
@@ -442,6 +462,7 @@ export component AppWindow inherits Window {
                                 padding: 8px; spacing: 5px;
                                 Rectangle {
                                     background: #18141f; border-radius: 12px; min-height: 100px; clip: true;
+                                    if item.loading : VerticalLayout {padding:12px;Rectangle {background:Theme.hover;border-radius:10px;vertical-stretch:1;}Rectangle {height:8px;width:65%;background:Theme.border;border-radius:4px;}}
                                     Image { source: item.thumbnail; image-fit: contain; width: parent.width; height: parent.height; }
                                     TouchArea { enabled:root.preferences-ready;clicked => { root.view(item.index); }
                                         pointer-event(event)=>{if event.kind==PointerEventKind.down && event.button==PointerEventButton.right {root.show-media-actions(item.key,item.revision,item.downloadable,item.source-available,self.absolute-position.x - root.absolute-position.x + self.mouse-x,self.absolute-position.y - root.absolute-position.y + self.mouse-y);}}
@@ -506,7 +527,11 @@ export component AppWindow inherits Window {
                 } }
                 ScrollView { max-height: 180px; Text { text: root.local-summary; color: Theme.muted; wrap: word-wrap; } }
             }
-            if page == 5 : VerticalLayout { spacing: 8px;
+            if page == 5 : ScrollView { VerticalLayout { spacing: 8px;
+                HorizontalLayout {height:64px;
+                    Image {source:root.account-avatar;width:56px;height:56px;image-fit:contain;}
+                    Text {text:root.account-profile;color:Theme.text;wrap:word-wrap;vertical-alignment:center;}
+                }
                 LineEdit {enabled:root.preferences-ready; text <=> root.auth-service; placeholder-text: "Trusted OAuth service: https://auth.your-domain.example"; }
                 HorizontalLayout {
                     Action { label: "Connect Pinterest"; primary: true; activated => { root.save-settings();root.connect-account(); } }
@@ -525,8 +550,23 @@ export component AppWindow inherits Window {
                 }
                 LineEdit {enabled:root.preferences-ready; text <=> root.account-board; placeholder-text: "Optional board ID for Pins"; }
                 LineEdit {enabled:root.preferences-ready; text <=> root.account-filter; placeholder-text: "Filter loaded account content locally"; edited => { root.filter-account(); } }
-                ScrollView { Text { text: root.account-content; color: Theme.muted; wrap: word-wrap; font-size: 12px; } }
-            }
+                Text { text: root.account-content; color: Theme.muted; wrap: word-wrap; font-size: 12px;max-height:58px;overflow:elide; }
+                for card in root.account-cards : GlassPanel {height:150px;
+                    HorizontalLayout {padding:10px;spacing:10px;
+                        Image {source:card.preview;width:100px;image-fit:contain;}
+                        VerticalLayout {
+                            Text {text:card.title;color:Theme.text;overflow:elide;}
+                            Text {text:card.detail;color:Theme.muted;wrap:word-wrap;font-size:12px;overflow:elide;}
+                            Action {label:card.board?"View board Pins":"Open Pin on Pinterest ↗";activated=>{root.account-open(card.id,card.board);}}
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    Action {label:"Previous items";enabled:root.account-local-page>0;activated=>{root.account-turn(-1);}}
+                    Text {text:"Loaded page · section "+(root.account-local-page+1);color:Theme.muted;vertical-alignment:center;}
+                    Action {label:"More loaded items";enabled:root.account-local-more;activated=>{root.account-turn(1);}}
+                }
+            }}
             if page == 9 : VerticalLayout {
                 HorizontalLayout {
                     LineEdit {enabled:root.preferences-ready; text <=> root.query; placeholder-text: "Search local history"; edited => { root.filter-history(); } }
@@ -659,6 +699,10 @@ export component AppWindow inherits Window {
                 Action {label:"Copy image";enabled:root.copy-image-allowed;activated=>{root.copy-image();}}
                 Action { label: "Download ↓";enabled:root.viewer-download-allowed; activated => { root.download(); } }
                 if animation-available : Action { label: root.animation-playing ? "Pause" : "Play"; activated => { root.animation-playing = !root.animation-playing; } }
+            }
+            HorizontalLayout {
+                Action {label:"Report on source ↗";enabled:root.viewer-source-available;activated=>{root.report-content();}}
+                Text {text:"Opens the original platform's reporting/contact flow. No report is sent by Yasomi.";color:#bba8cf;wrap:word-wrap;font-size:11px;}
             }
             if root.page == 8 : Action {label:"Remove from this collection";activated=>{root.remove-collection-item(root.viewer-key);}}
         }

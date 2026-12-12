@@ -130,6 +130,14 @@ jobs:
         if: runner.os == 'Linux'
         run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --presentation-smoke --snapshot docs/screenshots/ci-presentation.png
         working-directory: desktop
+      - name: Native read-only accounts, connected cards, splash and loading (Linux X11)
+        if: runner.os == 'Linux'
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --ux-smoke --no-system-fonts --snapshot docs/screenshots/ci-ux.png
+        working-directory: desktop
+      - name: Native read-only accounts, connected cards, splash and loading (Windows)
+        if: runner.os == 'Windows'
+        run: ./tools/run-native-smoke.ps1 -Mode ux-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-ux.png
+        working-directory: desktop
       - name: Native embedded fonts (Linux X11)
         if: runner.os == 'Linux'
         run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-software ./target/release/yasomi-desktop --smoke-test --no-system-fonts --light-smoke --snapshot docs/screenshots/ci-embedded-font.png
@@ -302,6 +310,7 @@ jobs:
             desktop/docs/screenshots/ci-corrupt-store*.png
             desktop/docs/screenshots/ci-future-store*.png
             desktop/docs/screenshots/ci-offline.png
+            desktop/docs/screenshots/ci-ux*.png
             desktop/docs/screenshots/accessibility-settings.png
             desktop/docs/benchmarks/ci-*.json
             desktop/target/release/provenance.json

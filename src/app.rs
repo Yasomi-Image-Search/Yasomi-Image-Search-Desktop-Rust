@@ -43,6 +43,7 @@ struct Context {
     favorites: Arc<Mutex<std::collections::HashSet<String>>>,
     thumbnails: Arc<Mutex<std::collections::HashMap<String, Thumbnail>>>,
     pending_thumbnails: Arc<Mutex<crate::preview_jobs::Jobs>>,
+    preview_animations:Arc<Mutex<crate::preview_animation::Previews>>,
     preferences: Arc<Mutex<storage::Preferences>>,
     downloads: Arc<crate::downloads::Queue>,
     playback: Arc<Mutex<Option<crate::animation::Playback>>>,
@@ -595,7 +596,10 @@ impl Context {
                         .iter()
                         .map(|p| prepared[p.index].media.key())
                         .collect();
-                    context.pending_thumbnails.lock().unwrap().retain(&visible_keys);
+                    let on_screen:std::collections::HashSet<_>=visible.iter().filter(|p|p.y+p.height>=ui.get_grid_top() && p.y<=ui.get_grid_top()+ui.get_grid_viewport_height()).map(|p|prepared[p.index].media.key()).collect();
+                    let pending_keys:std::collections::HashSet<_>=visible.iter().filter(|p|!animation_candidate(&prepared[p.index].media) || on_screen.contains(&prepared[p.index].media.key())).map(|p|prepared[p.index].media.key()).collect();
+                    context.pending_thumbnails.lock().unwrap().retain(&pending_keys);
+                    context.preview_animations.lock().unwrap().retain(&on_screen);
                     let mut cards = Vec::with_capacity(visible.len());
                     let mut previews = Vec::new();
                     let mut cache = context.thumbnails.lock().unwrap();
@@ -616,6 +620,7 @@ impl Context {
                             revision: generation.to_string().into(),
                             downloadable: crate::downloads::download_permitted(media) && media.original_url.is_some(),
                             source_available: public_https(&media.source_url).is_ok(),
+                            loading: !cache.contains_key(&key),
                             title: media.title.clone().into(),
                             subtitle: format!(
                                 "{} · {}{}",
@@ -643,14 +648,15 @@ impl Context {
                             card_width: p.width,
                             card_height: p.height,
                         });
-                        if !cache.contains_key(&key)
+                        let animate=on_screen.contains(&key) && !ui.get_effective_reduced_motion() && animation_candidate(media);
+                        if (!cache.contains_key(&key) || (animate && !context.preview_animations.lock().unwrap().items.contains_key(&key)))
                             && let Some(url) = media.preview_url.clone()
                         {
-                            previews.push((key, url));
+                            previews.push((key, url, animate));
                         }
                     }
                     drop(cache);
-                    for (key, url) in previews { context.load_thumbnail(key, url, generation); }
+                    for (key, url, animate) in previews { context.load_thumbnail(key, url, generation, animate); }
                     ui.set_media_cards(ModelRc::new(VecModel::from(cards)));
                 });
             })
@@ -658,7 +664,7 @@ impl Context {
         });
     }
 
-    fn load_thumbnail(&self, key: String, url: String, generation: u64) {
+    fn load_thumbnail(&self, key: String, url: String, generation: u64, animate:bool) {
         let Some(ticket) = self.pending_thumbnails.lock().unwrap().request(&key) else {
             return;
         };
@@ -675,7 +681,7 @@ impl Context {
                 if std::env::args().any(|a| matches!(a.as_str(),"--browsing-smoke"|"--shutdown-smoke"|"--library-smoke")) {
                     let delay=if std::env::args().any(|a|a=="--shutdown-smoke") {Duration::from_secs(30)} else {Duration::from_millis(500)};
                     tokio::select! { biased; _=ticket.cancel.cancelled()=>return Err("Thumbnail cancelled".into()), _=tokio::time::sleep(delay)=>{} }
-                    return Ok((120, 100, vec![120u8; 120 * 100 * 4]));
+                    return Ok(((120, 100, vec![120u8; 120 * 100 * 4]),vec![]));
                 }
                 let cancel = context.cancellation.lock().unwrap().clone();
                 let provider=key.split(':').next().unwrap_or("").to_owned();
@@ -686,15 +692,20 @@ impl Context {
                         if metrics.search_first_thumbnail_bytes_ms.is_none() {metrics.search_first_thumbnail_bytes_ms=metrics.search_started.map(|t|t.elapsed().as_millis());}
                     }
                 });
-                tokio::task::spawn_blocking(move || decode_thumbnail(&bytes))
+                tokio::task::spawn_blocking(move || {
+                    let still=decode_thumbnail(&bytes)?;
+                    let frames=if animate {crate::animation::decode_preview(&bytes).unwrap_or_default()}else {vec![]};
+                    Ok::<_,String>((still,frames))
+                })
                     .await
                     .map_err(|e| e.to_string())?
             }
             .await;
             // Failed thumbnails remain pending for this search to avoid a retry loop.
-            if let Ok((width, height, pixels)) = result {
+            if let Ok(((width, height, pixels),frames)) = result {
                 if context.generation.load(Ordering::SeqCst) != generation { return; }
                 let published = context.pending_thumbnails.lock().unwrap().publish(&key, &ticket, || {
+                context.preview_animations.lock().unwrap().insert(key.clone(),frames,generation);
                 {
                     let mut metrics = context.metrics.lock().unwrap();
                     if metrics.search_first_thumbnail_ms.is_none() {
@@ -1149,6 +1160,9 @@ async fn fetch_bounded(
 fn decode_thumbnail(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     decode_scaled(bytes, 360, 420)
 }
+fn animation_candidate(media:&Media)->bool {
+    ["format","mime_type","media_type"].iter().any(|key|media.extra.get(*key).and_then(|v|v.as_str()).is_some_and(|s|matches!(s.to_ascii_lowercase().as_str(),"gif"|"webp"|"image/gif"|"image/webp"))) || media.preview_url.as_deref().and_then(|v|url::Url::parse(v).ok()).is_some_and(|url|{let path=url.path().to_ascii_lowercase();path.ends_with(".gif") || path.ends_with(".webp")})
+}
 fn decode_scaled(bytes: &[u8], width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -1204,6 +1218,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         favorites: Arc::default(),
         thumbnails: Arc::default(),
         pending_thumbnails: Arc::default(),
+        preview_animations:Arc::default(),
         preferences: Arc::default(),
         downloads: crate::downloads::Queue::new(ui.as_weak()),
         playback: Arc::default(),
@@ -1221,7 +1236,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let account_manager =
         crate::accounts::Manager::bind(&ui, context.runtime.clone(), context.startup.clone());
+    let transition_ui=ui.as_weak();
+    ui.on_prepare_page_transition(move || {
+        if let Some(ui)=transition_ui.upgrade(){ui.set_page_ready(false);}
+        let weak=transition_ui.clone();
+        slint::Timer::single_shot(Duration::from_millis(1),move || {if let Some(ui)=weak.upgrade(){ui.set_page_ready(true);}});
+    });
+    let ctx=context.clone();
+    ui.on_report_content(move || {
+        let media=ctx.media.lock().unwrap().get(*ctx.viewer.lock().unwrap()).cloned();
+        if let Some(media)=media {
+            match public_https(&media.source_url) {
+                Ok(url)=>{
+                    ctx.status("Opening the original source. Use its Report or contact/moderation options; no report has been submitted by Yasomi.");
+                    ctx.runtime.spawn_blocking(move || {let _=open::that(url.as_str());});
+                }
+                Err(error)=>ctx.status(error),
+            }
+        }
+    });
     let account_shutdown = account_manager.clone();
+    let account_fixture=account_manager.clone();
     crate::updates::bind(&ui, context.runtime.clone());
     context.refresh_system_motion();
     let motion_timer = slint::Timer::default();
@@ -2476,6 +2511,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             format!("openverse:closing-{n}"),
                             "https://example.org/synthetic.png".into(),
                             ctx.generation.load(Ordering::SeqCst),
+                            false,
                         );
                     }
                     phase.set(1);
@@ -3249,6 +3285,55 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let animation_timer = slint::Timer::default();
+    let ux_timer=slint::Timer::default();
+    if std::env::args().any(|a|a=="--ux-smoke") {
+        let ctx=context.clone();let started=std::time::Instant::now();let phase=std::cell::Cell::new(0u8);let frozen=std::cell::Cell::new(0u64);
+        ux_timer.start(slint::TimerMode::Repeated,Duration::from_millis(150),move || {
+            assert!(started.elapsed()<Duration::from_secs(30),"Native UX fixture timed out at {}",phase.get());
+            let Some(ui)=ctx.ui.upgrade()else{return;};if !ctx.startup.is_ready(){return;}
+            let animation_advanced=ctx.preview_animations.lock().unwrap().advanced;
+            let animations_empty=ctx.preview_animations.lock().unwrap().items.is_empty();
+            match phase.get() {
+                0=>{ui.set_preferences_ready(false);if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("splash.png")).unwrap();}ui.set_preferences_ready(true);ui.invoke_navigate(5);account_fixture.seed_fixture(true);phase.set(1);}
+                1 if ui.get_account_cards().row_count()==4=>{
+                    assert!(ui.get_account_cards().row_data(0).unwrap().board);assert!(ui.get_account_profile().contains("Synthetic"));assert_eq!(ui.get_pinterest_accounts(),2);assert!(ui.get_account_avatar().size().width>0);
+                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("boards.png")).unwrap();}
+                    ui.invoke_account_turn(1);phase.set(2);
+                }
+                2 if ui.get_account_local_page()==1=>{assert_eq!(ui.get_account_cards().row_count(),3);assert_eq!(ui.get_account_cards().row_data(0).unwrap().id,"5");account_fixture.seed_fixture(false);phase.set(3);}
+                3 if ui.get_account_cards().row_data(0).is_some_and(|card|!card.board)=>{
+                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("pins.png")).unwrap();}
+                    ui.set_account_filter("Fixture Pin 7".into());ui.invoke_filter_account();phase.set(4);
+                }
+                4 if ui.get_account_cards().row_count()==1=>{
+                    assert_eq!(ui.get_account_cards().row_data(0).unwrap().id,"7");ui.invoke_navigate(0);phase.set(5);
+                }
+                5 if ui.get_account_cards().row_count()==0 && ui.get_page_ready()=>{
+                    assert_eq!(ui.get_account_avatar().size().width,0);assert_eq!(ui.get_pinterest_accounts(),2);
+                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("connected.png")).unwrap();}
+                    ui.set_busy(true);ui.set_page(1);ui.set_media_cards(ModelRc::default());phase.set(6);
+                }
+                6 if ui.get_page_ready()=>{
+                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("skeleton.png")).unwrap();}
+                    ui.set_busy(false);ui.set_page(2);ui.set_system_reduced_motion(false);ui.set_reduced_motion(false);ui.set_performance_mode(false);
+                    ui.set_media_cards(ModelRc::new(VecModel::from(vec![MediaCard{key:"openverse:animated-fixture".into(),py:0.,card_height:100.,..Default::default()}])));
+                    let frames=(0..2).map(|p|crate::animation::Frame{width:1,height:1,pixels:vec![p*100,92,246,255],delay:Duration::from_millis(80)}).collect();
+                    ctx.preview_animations.lock().unwrap().insert("openverse:animated-fixture".into(),frames,ctx.generation.load(Ordering::SeqCst));phase.set(7);
+                }
+                7 if animation_advanced>0=>{
+                    assert!(ui.get_media_cards().row_data(0).unwrap().thumbnail.size().width>0);ui.set_reduced_motion(true);frozen.set(animation_advanced);phase.set(8);
+                }
+                8=>{
+                    assert_eq!(animation_advanced,frozen.get());
+                    ui.set_grid_top(1000.);phase.set(9);
+                }
+                9 if animations_empty=>{
+                    let _=ui.hide();let _=slint::quit_event_loop();
+                }
+                _=>{}
+            }
+        });
+    }
     let ctx = context.clone();
     animation_timer.start(
         slint::TimerMode::Repeated,
@@ -3257,6 +3342,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let Some(ui) = ctx.ui.upgrade() else {
                 return;
             };
+            {
+                let mut previews=ctx.preview_animations.lock().unwrap();
+                if ui.get_show_viewer() || !matches!(ui.get_page(),1|2|7|8) || ui.get_show_metadata_filters() || ui.get_show_search_options() {
+                    previews.items.clear();
+                }else {
+                    let model=ui.get_media_cards();
+                    previews.items.retain(|key,p|p.generation==ctx.generation.load(Ordering::SeqCst) && model.iter().any(|card|card.key.as_str()==key && card.py+card.card_height>=ui.get_grid_top() && card.py<=ui.get_grid_top()+ui.get_grid_viewport_height()));
+                    let mut advanced=0;
+                    for (key,p) in &mut previews.items {
+                        if ui.get_effective_reduced_motion(){p.deadline=std::time::Instant::now();continue;}
+                        if std::time::Instant::now()<p.deadline {continue;}
+                        if let Some((index,mut card))=model.iter().enumerate().find(|(_,card)|card.key.as_str()==key) {
+                            let frame=&p.frames[p.position];
+                            card.thumbnail=slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&frame.pixels,frame.width,frame.height));
+                            model.set_row_data(index,card);
+                            advanced+=1;
+                            p.position=(p.position+1)%p.frames.len();p.deadline=std::time::Instant::now()+frame.delay;
+                        }
+                    }
+                    previews.advanced+=advanced;
+                }
+            }
             let mut state = ctx.playback.lock().unwrap();
             let Some(playback) = state.as_mut() else {
                 return;
@@ -3296,6 +3403,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(keyboard_timer);
     drop(settings_timer);
     drop(animation_timer);
+    drop(ux_timer);
     drop(motion_timer);
     context.cancellation.lock().unwrap().cancel();
     context.pending_thumbnails.lock().unwrap().clear();
