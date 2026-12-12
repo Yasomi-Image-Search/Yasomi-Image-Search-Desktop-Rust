@@ -443,9 +443,9 @@ impl Manager {
         self.message_for(
             generation,
             if shown.is_empty() {
-                "No matching account content on this page.".into()
+                "No matching account content on this page."
             } else {
-                "Private account content · four items per section; previews are neither cached nor exported.".into()
+                "Private account content · four items per section; previews are neither cached nor exported."
             },
         );
         for item in shown {
