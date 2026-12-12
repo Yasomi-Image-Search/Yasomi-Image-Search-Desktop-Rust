@@ -29,14 +29,31 @@ pub struct Manager {
     image_slots: Arc<tokio::sync::Semaphore>,
 }
 impl Manager {
-    pub fn seed_fixture(self:&Arc<Self>, boards:bool) {
-        assert!(std::env::args().any(|a|a=="--ux-smoke") && storage::isolated_run());
-        let(generation,_)=self.begin();
-        *self.operation.lock().unwrap()=if boards {"boards"}else{"pins"}.into();
+    pub fn seed_fixture(self: &Arc<Self>, boards: bool) {
+        assert!(std::env::args().any(|a| a == "--ux-smoke") && storage::isolated_run());
+        let (generation, _) = self.begin();
+        *self.operation.lock().unwrap() = if boards { "boards" } else { "pins" }.into();
         *self.content.lock().unwrap()=(1..=7).map(|id|if boards {serde_json::json!({"id":id.to_string(),"name":format!("Fixture board {id}"),"pin_count":3,"description":"Synthetic authorized read-only board schema"})}else{serde_json::json!({"id":id.to_string(),"title":format!("Fixture Pin {id}"),"description":"Synthetic private Pin schema; never written to library"})}).collect();
-        self.show_profile(generation,AccountProfile{id:"fixture-profile".into(),username:"Synthetic account fixture".into(),avatar_url:None});
-        let current=self.generation.clone();let _=self.ui.upgrade_in_event_loop(move |ui| {if current.load(Ordering::SeqCst)==generation {ui.set_pinterest_accounts(2);ui.set_account_avatar(slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&[139,92,246,255],1,1)));}});
-        self.render_for(generation,"");
+        self.show_profile(
+            generation,
+            AccountProfile {
+                id: "fixture-profile".into(),
+                username: "Synthetic account fixture".into(),
+                avatar_url: None,
+            },
+        );
+        let current = self.generation.clone();
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            if current.load(Ordering::SeqCst) == generation {
+                ui.set_pinterest_accounts(2);
+                ui.set_account_avatar(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+                    slint::Rgba8Pixel,
+                >::clone_from_slice(
+                    &[139, 92, 246, 255], 1, 1
+                )));
+            }
+        });
+        self.render_for(generation, "");
     }
     pub fn bind(
         ui: &AppWindow,
@@ -96,20 +113,40 @@ impl Manager {
                 m.render(&ui.get_account_filter());
             }
         });
-        let m=manager.clone();
+        let m = manager.clone();
         ui.on_account_turn(move |delta| {
-            let mut page=m.local_page.lock().unwrap();
-            *page=page.saturating_add_signed(delta.clamp(-1,1) as isize);
+            let mut page = m.local_page.lock().unwrap();
+            *page = page.saturating_add_signed(delta.clamp(-1, 1) as isize);
             drop(page);
-            if let Some(ui)=m.ui.upgrade(){m.render(&ui.get_account_filter());}
+            if let Some(ui) = m.ui.upgrade() {
+                m.render(&ui.get_account_filter());
+            }
         });
-        let m=manager.clone();
-        ui.on_account_open(move |id,board| {
-            if !m.startup.is_ready(){return;}
-            let Some(id)=crate::account_view::id(&id)else{return;};
+        let m = manager.clone();
+        ui.on_account_open(move |id, board| {
+            if !m.startup.is_ready() {
+                return;
+            }
+            let Some(id) = crate::account_view::id(&id) else {
+                return;
+            };
             // An action may only refer to an item in the currently loaded account page.
-            if !m.content.lock().unwrap().iter().any(|v|v["id"].as_str()==Some(&id)){return;}
-            if board {m.request("pins".into(),id);} else {m.runtime.spawn_blocking(move || {let _=open::that(format!("https://www.pinterest.com/pin/{id}/"));});}
+            if !m
+                .content
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|v| v["id"].as_str() == Some(&id))
+            {
+                return;
+            }
+            if board {
+                m.request("pins".into(), id);
+            } else {
+                m.runtime.spawn_blocking(move || {
+                    let _ = open::that(format!("https://www.pinterest.com/pin/{id}/"));
+                });
+            }
         });
         let m = manager.clone();
         manager.runtime.spawn_blocking(move || {
@@ -161,9 +198,18 @@ impl Manager {
         *self.content.lock().unwrap() = vec![];
         *self.bookmark.lock().unwrap() = None;
         self.view_cancel.lock().unwrap().cancel();
-        *self.local_page.lock().unwrap()=0;
-        let generation=self.generation.clone();let expected=generation.load(Ordering::SeqCst);
-        let _=self.ui.upgrade_in_event_loop(move |ui| {if generation.load(Ordering::SeqCst)==expected {ui.set_account_cards(ModelRc::default());ui.set_account_avatar(slint::Image::default());ui.set_account_profile("No account selected. Private previews remain in memory only.".into());}});
+        *self.local_page.lock().unwrap() = 0;
+        let generation = self.generation.clone();
+        let expected = generation.load(Ordering::SeqCst);
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            if generation.load(Ordering::SeqCst) == expected {
+                ui.set_account_cards(ModelRc::default());
+                ui.set_account_avatar(slint::Image::default());
+                ui.set_account_profile(
+                    "No account selected. Private previews remain in memory only.".into(),
+                );
+            }
+        });
         self.message(
             "Private account content was cleared. Select an account and request boards or Pins.",
         );
@@ -175,14 +221,32 @@ impl Manager {
             self.cancel.lock().unwrap().clone(),
         )
     }
-    fn show_profile(self: &Arc<Self>, generation:u64, profile:AccountProfile) {
-        let current=self.generation.clone();let name=profile.username;
-        let _=self.ui.upgrade_in_event_loop(move |ui| {if current.load(Ordering::SeqCst)==generation {ui.set_account_profile(format!("{name} · Pinterest · authorized read-only account view").into());}});
-        if let Some(url)=profile.avatar_url {
-            let manager=self.clone();let cancel=self.cancel.lock().unwrap().child_token();
+    fn show_profile(self: &Arc<Self>, generation: u64, profile: AccountProfile) {
+        let current = self.generation.clone();
+        let name = profile.username;
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            if current.load(Ordering::SeqCst) == generation {
+                ui.set_account_profile(
+                    format!("{name} · Pinterest · authorized read-only account view").into(),
+                );
+            }
+        });
+        if let Some(url) = profile.avatar_url {
+            let manager = self.clone();
+            let cancel = self.cancel.lock().unwrap().child_token();
             self.runtime.spawn(async move {
-                if let Ok((width,height,pixels))=crate::account_view::image(&url,&cancel).await {
-                    let current=manager.generation.clone();let _=manager.ui.upgrade_in_event_loop(move |ui| {if !cancel.is_cancelled() && current.load(Ordering::SeqCst)==generation {ui.set_account_avatar(slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels,width,height)));}});
+                if let Ok((width, height, pixels)) = crate::account_view::image(&url, &cancel).await
+                {
+                    let current = manager.generation.clone();
+                    let _ = manager.ui.upgrade_in_event_loop(move |ui| {
+                        if !cancel.is_cancelled() && current.load(Ordering::SeqCst) == generation {
+                            ui.set_account_avatar(slint::Image::from_rgba8(
+                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                                    &pixels, width, height,
+                                ),
+                            ));
+                        }
+                    });
                 }
             });
         }
@@ -292,7 +356,7 @@ impl Manager {
                     .await
                     .map_err(|e| e.to_string())?;
                 let profile = client.profile(&cancel).await.map_err(|e| e.to_string())?;
-                manager.show_profile(generation,profile.clone());
+                manager.show_profile(generation, profile.clone());
                 Ok::<_, String>(format!(
                     "Selected {}. Request accessible boards or saved Pins below.",
                     profile.username
@@ -337,17 +401,44 @@ impl Manager {
             .lock()
             .unwrap()
             .iter()
-            .filter_map(|v|crate::account_view::item(v,self.operation.lock().unwrap().as_str()=="boards"))
-            .filter(|item|format!("{} {}",item.title,item.detail).to_lowercase().contains(&query))
+            .filter_map(|v| {
+                crate::account_view::item(v, self.operation.lock().unwrap().as_str() == "boards")
+            })
+            .filter(|item| {
+                format!("{} {}", item.title, item.detail)
+                    .to_lowercase()
+                    .contains(&query)
+            })
             .take(100)
             .collect::<Vec<_>>();
-        let mut section=self.local_page.lock().unwrap();*section=(*section).min(all.len().saturating_sub(1)/4);let page=*section;drop(section);
-        let more=all.len()>(page+1)*4;
-        let shown=all.into_iter().skip(page*4).take(4).collect::<Vec<_>>();
-        self.view_cancel.lock().unwrap().cancel();let cancel=self.cancel.lock().unwrap().child_token();*self.view_cancel.lock().unwrap()=cancel.clone();
-        let cards=shown.iter().map(|item|crate::AccountCard{id:item.id.clone().into(),title:item.title.clone().into(),detail:item.detail.clone().into(),board:item.board,preview:slint::Image::default()}).collect::<Vec<_>>();
-        let current=self.generation.clone();let view_cancel=cancel.clone();
-        let _=self.ui.upgrade_in_event_loop(move |ui| {if current.load(Ordering::SeqCst)==generation && !view_cancel.is_cancelled(){ui.set_account_cards(ModelRc::new(VecModel::from(cards)));ui.set_account_local_page(page as i32);ui.set_account_local_more(more);}});
+        let mut section = self.local_page.lock().unwrap();
+        *section = (*section).min(all.len().saturating_sub(1) / 4);
+        let page = *section;
+        drop(section);
+        let more = all.len() > (page + 1) * 4;
+        let shown = all.into_iter().skip(page * 4).take(4).collect::<Vec<_>>();
+        self.view_cancel.lock().unwrap().cancel();
+        let cancel = self.cancel.lock().unwrap().child_token();
+        *self.view_cancel.lock().unwrap() = cancel.clone();
+        let cards = shown
+            .iter()
+            .map(|item| crate::AccountCard {
+                id: item.id.clone().into(),
+                title: item.title.clone().into(),
+                detail: item.detail.clone().into(),
+                board: item.board,
+                preview: slint::Image::default(),
+            })
+            .collect::<Vec<_>>();
+        let current = self.generation.clone();
+        let view_cancel = cancel.clone();
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            if current.load(Ordering::SeqCst) == generation && !view_cancel.is_cancelled() {
+                ui.set_account_cards(ModelRc::new(VecModel::from(cards)));
+                ui.set_account_local_page(page as i32);
+                ui.set_account_local_more(more);
+            }
+        });
         self.message_for(
             generation,
             if shown.is_empty() {
@@ -357,7 +448,11 @@ impl Manager {
             },
         );
         for item in shown {
-            let Some(url)=item.preview else {continue;};let manager=self.clone();let cancel=cancel.clone();
+            let Some(url) = item.preview else {
+                continue;
+            };
+            let manager = self.clone();
+            let cancel = cancel.clone();
             self.runtime.spawn(async move {
                 let permit=tokio::select! {biased;_=cancel.cancelled()=>return,p=manager.image_slots.clone().acquire_owned()=>p};let Ok(_permit)=permit else{return;};
                 let Ok((width,height,pixels))=crate::account_view::image(&url,&cancel).await else{return;};
@@ -401,7 +496,16 @@ impl Manager {
                 let client = PinterestClient::load(&account, &cancel)
                     .await
                     .map_err(|e| e.to_string())?;
-                if let Some(profile)=manager.profiles.lock().unwrap().iter().find(|p|p.id==account).cloned(){manager.show_profile(generation,profile);}
+                if let Some(profile) = manager
+                    .profiles
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p.id == account)
+                    .cloned()
+                {
+                    manager.show_profile(generation, profile);
+                }
                 let page = if operation == "boards" {
                     client.boards(bookmark.as_deref(), &cancel).await
                 } else {
@@ -473,7 +577,9 @@ mod tests {
             persistence: Mutex::default(),
             saved_generations: Mutex::default(),
             startup: Arc::default(),
-            local_page:Mutex::default(),view_cancel:Mutex::new(CancellationToken::new()),image_slots:Arc::new(tokio::sync::Semaphore::new(2)),
+            local_page: Mutex::default(),
+            view_cancel: Mutex::new(CancellationToken::new()),
+            image_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         };
         let client = PinterestClient::new(yasomi_engine::accounts::TokenSet {
             access_token: "synthetic-test-token".into(),

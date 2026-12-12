@@ -3,8 +3,8 @@
     windows_subsystem = "windows"
 )]
 
-mod accounts;
 mod account_view;
+mod accounts;
 mod animation;
 mod app;
 mod browsing;
@@ -20,8 +20,8 @@ mod models;
 mod motion;
 mod post_images;
 mod presentation;
-mod preview_jobs;
 mod preview_animation;
+mod preview_jobs;
 mod public_media;
 mod startup;
 mod storage;

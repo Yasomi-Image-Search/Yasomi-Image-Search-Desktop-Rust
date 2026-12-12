@@ -578,9 +578,12 @@ pub fn account_profiles() -> Result<Vec<yasomi_engine::accounts::AccountProfile>
         .map_err(|e| e.to_string())?;
     match json {
         Some(json) => {
-            let mut profiles:Vec<yasomi_engine::accounts::AccountProfile>=serde_json::from_str(&json).map_err(|e|e.to_string())?;
-            if profiles.iter().any(|p|p.avatar_url.is_some()) {
-                for profile in &mut profiles {profile.avatar_url=None;}
+            let mut profiles: Vec<yasomi_engine::accounts::AccountProfile> =
+                serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            if profiles.iter().any(|p| p.avatar_url.is_some()) {
+                for profile in &mut profiles {
+                    profile.avatar_url = None;
+                }
                 save_account_profiles(&profiles)?;
             }
             Ok(profiles)
@@ -591,7 +594,10 @@ pub fn account_profiles() -> Result<Vec<yasomi_engine::accounts::AccountProfile>
 pub fn save_account_profiles(
     profiles: &[yasomi_engine::accounts::AccountProfile],
 ) -> Result<(), String> {
-    let mut labels=profiles.to_vec();for profile in &mut labels {profile.avatar_url=None;}
+    let mut labels = profiles.to_vec();
+    for profile in &mut labels {
+        profile.avatar_url = None;
+    }
     connection()?
         .execute(
             "INSERT OR REPLACE INTO preferences(key,value) VALUES('account-profiles',?1)",

@@ -43,7 +43,7 @@ struct Context {
     favorites: Arc<Mutex<std::collections::HashSet<String>>>,
     thumbnails: Arc<Mutex<std::collections::HashMap<String, Thumbnail>>>,
     pending_thumbnails: Arc<Mutex<crate::preview_jobs::Jobs>>,
-    preview_animations:Arc<Mutex<crate::preview_animation::Previews>>,
+    preview_animations: Arc<Mutex<crate::preview_animation::Previews>>,
     preferences: Arc<Mutex<storage::Preferences>>,
     downloads: Arc<crate::downloads::Queue>,
     playback: Arc<Mutex<Option<crate::animation::Playback>>>,
@@ -664,7 +664,7 @@ impl Context {
         });
     }
 
-    fn load_thumbnail(&self, key: String, url: String, generation: u64, animate:bool) {
+    fn load_thumbnail(&self, key: String, url: String, generation: u64, animate: bool) {
         let Some(ticket) = self.pending_thumbnails.lock().unwrap().request(&key) else {
             return;
         };
@@ -1160,8 +1160,26 @@ async fn fetch_bounded(
 fn decode_thumbnail(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     decode_scaled(bytes, 360, 420)
 }
-fn animation_candidate(media:&Media)->bool {
-    ["format","mime_type","media_type"].iter().any(|key|media.extra.get(*key).and_then(|v|v.as_str()).is_some_and(|s|matches!(s.to_ascii_lowercase().as_str(),"gif"|"webp"|"image/gif"|"image/webp"))) || media.preview_url.as_deref().and_then(|v|url::Url::parse(v).ok()).is_some_and(|url|{let path=url.path().to_ascii_lowercase();path.ends_with(".gif") || path.ends_with(".webp")})
+fn animation_candidate(media: &Media) -> bool {
+    ["format", "mime_type", "media_type"].iter().any(|key| {
+        media
+            .extra
+            .get(*key)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| {
+                matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "gif" | "webp" | "image/gif" | "image/webp"
+                )
+            })
+    }) || media
+        .preview_url
+        .as_deref()
+        .and_then(|v| url::Url::parse(v).ok())
+        .is_some_and(|url| {
+            let path = url.path().to_ascii_lowercase();
+            path.ends_with(".gif") || path.ends_with(".webp")
+        })
 }
 fn decode_scaled(bytes: &[u8], width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -1218,7 +1236,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         favorites: Arc::default(),
         thumbnails: Arc::default(),
         pending_thumbnails: Arc::default(),
-        preview_animations:Arc::default(),
+        preview_animations: Arc::default(),
         preferences: Arc::default(),
         downloads: crate::downloads::Queue::new(ui.as_weak()),
         playback: Arc::default(),
@@ -1236,13 +1254,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let account_manager =
         crate::accounts::Manager::bind(&ui, context.runtime.clone(), context.startup.clone());
-    let transition_ui=ui.as_weak();
+    let transition_ui = ui.as_weak();
     ui.on_prepare_page_transition(move || {
-        if let Some(ui)=transition_ui.upgrade(){ui.set_page_ready(false);}
-        let weak=transition_ui.clone();
-        slint::Timer::single_shot(Duration::from_millis(1),move || {if let Some(ui)=weak.upgrade(){ui.set_page_ready(true);}});
+        if let Some(ui) = transition_ui.upgrade() {
+            ui.set_page_ready(false);
+        }
+        let weak = transition_ui.clone();
+        slint::Timer::single_shot(Duration::from_millis(1), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_page_ready(true);
+            }
+        });
     });
-    let ctx=context.clone();
+    let ctx = context.clone();
     ui.on_report_content(move || {
         let media=ctx.media.lock().unwrap().get(*ctx.viewer.lock().unwrap()).cloned();
         if let Some(media)=media {
@@ -1256,7 +1280,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let account_shutdown = account_manager.clone();
-    let account_fixture=account_manager.clone();
+    let account_fixture = account_manager.clone();
     crate::updates::bind(&ui, context.runtime.clone());
     context.refresh_system_motion();
     let motion_timer = slint::Timer::default();
@@ -3285,54 +3309,142 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let animation_timer = slint::Timer::default();
-    let ux_timer=slint::Timer::default();
-    if std::env::args().any(|a|a=="--ux-smoke") {
-        let ctx=context.clone();let started=std::time::Instant::now();let phase=std::cell::Cell::new(0u8);let frozen=std::cell::Cell::new(0u64);
-        ux_timer.start(slint::TimerMode::Repeated,Duration::from_millis(150),move || {
-            assert!(started.elapsed()<Duration::from_secs(30),"Native UX fixture timed out at {}",phase.get());
-            let Some(ui)=ctx.ui.upgrade()else{return;};if !ctx.startup.is_ready(){return;}
-            let animation_advanced=ctx.preview_animations.lock().unwrap().advanced;
-            let animations_empty=ctx.preview_animations.lock().unwrap().items.is_empty();
-            match phase.get() {
-                0=>{ui.set_preferences_ready(false);if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("splash.png")).unwrap();}ui.set_preferences_ready(true);ui.invoke_navigate(5);account_fixture.seed_fixture(true);phase.set(1);}
-                1 if ui.get_account_cards().row_count()==4=>{
-                    assert!(ui.get_account_cards().row_data(0).unwrap().board);assert!(ui.get_account_profile().contains("Synthetic"));assert_eq!(ui.get_pinterest_accounts(),2);assert!(ui.get_account_avatar().size().width>0);
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("boards.png")).unwrap();}
-                    ui.invoke_account_turn(1);phase.set(2);
+    let ux_timer = slint::Timer::default();
+    if std::env::args().any(|a| a == "--ux-smoke") {
+        let ctx = context.clone();
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        let frozen = std::cell::Cell::new(0u64);
+        ux_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(150),
+            move || {
+                assert!(
+                    started.elapsed() < Duration::from_secs(30),
+                    "Native UX fixture timed out at {}",
+                    phase.get()
+                );
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                if !ctx.startup.is_ready() {
+                    return;
                 }
-                2 if ui.get_account_local_page()==1=>{assert_eq!(ui.get_account_cards().row_count(),3);assert_eq!(ui.get_account_cards().row_data(0).unwrap().id,"5");account_fixture.seed_fixture(false);phase.set(3);}
-                3 if ui.get_account_cards().row_data(0).is_some_and(|card|!card.board)=>{
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("pins.png")).unwrap();}
-                    ui.set_account_filter("Fixture Pin 7".into());ui.invoke_filter_account();phase.set(4);
+                let animation_advanced = ctx.preview_animations.lock().unwrap().advanced;
+                let animations_empty = ctx.preview_animations.lock().unwrap().items.is_empty();
+                match phase.get() {
+                    0 => {
+                        ui.set_preferences_ready(false);
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("splash.png")).unwrap();
+                        }
+                        ui.set_preferences_ready(true);
+                        ui.invoke_navigate(5);
+                        account_fixture.seed_fixture(true);
+                        phase.set(1);
+                    }
+                    1 if ui.get_account_cards().row_count() == 4 => {
+                        assert!(ui.get_account_cards().row_data(0).unwrap().board);
+                        assert!(ui.get_account_profile().contains("Synthetic"));
+                        assert_eq!(ui.get_pinterest_accounts(), 2);
+                        assert!(ui.get_account_avatar().size().width > 0);
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("boards.png")).unwrap();
+                        }
+                        ui.invoke_account_turn(1);
+                        phase.set(2);
+                    }
+                    2 if ui.get_account_local_page() == 1 => {
+                        assert_eq!(ui.get_account_cards().row_count(), 3);
+                        assert_eq!(ui.get_account_cards().row_data(0).unwrap().id, "5");
+                        account_fixture.seed_fixture(false);
+                        phase.set(3);
+                    }
+                    3 if ui
+                        .get_account_cards()
+                        .row_data(0)
+                        .is_some_and(|card| !card.board) =>
+                    {
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("pins.png")).unwrap();
+                        }
+                        ui.set_account_filter("Fixture Pin 7".into());
+                        ui.invoke_filter_account();
+                        phase.set(4);
+                    }
+                    4 if ui.get_account_cards().row_count() == 1 => {
+                        assert_eq!(ui.get_account_cards().row_data(0).unwrap().id, "7");
+                        ui.invoke_navigate(0);
+                        phase.set(5);
+                    }
+                    5 if ui.get_account_cards().row_count() == 0 && ui.get_page_ready() => {
+                        assert_eq!(ui.get_account_avatar().size().width, 0);
+                        assert_eq!(ui.get_pinterest_accounts(), 2);
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("connected.png")).unwrap();
+                        }
+                        ui.set_busy(true);
+                        ui.set_page(1);
+                        ui.set_media_cards(ModelRc::default());
+                        phase.set(6);
+                    }
+                    6 if ui.get_page_ready() => {
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("skeleton.png")).unwrap();
+                        }
+                        ui.set_busy(false);
+                        ui.set_page(2);
+                        ui.set_system_reduced_motion(false);
+                        ui.set_reduced_motion(false);
+                        ui.set_performance_mode(false);
+                        ui.set_media_cards(ModelRc::new(VecModel::from(vec![MediaCard {
+                            key: "openverse:animated-fixture".into(),
+                            py: 0.,
+                            card_height: 100.,
+                            ..Default::default()
+                        }])));
+                        let frames = (0..2)
+                            .map(|p| crate::animation::Frame {
+                                width: 1,
+                                height: 1,
+                                pixels: vec![p * 100, 92, 246, 255],
+                                delay: Duration::from_millis(80),
+                            })
+                            .collect();
+                        ctx.preview_animations.lock().unwrap().insert(
+                            "openverse:animated-fixture".into(),
+                            frames,
+                            ctx.generation.load(Ordering::SeqCst),
+                        );
+                        phase.set(7);
+                    }
+                    7 if animation_advanced > 0 => {
+                        assert!(
+                            ui.get_media_cards()
+                                .row_data(0)
+                                .unwrap()
+                                .thumbnail
+                                .size()
+                                .width
+                                > 0
+                        );
+                        ui.set_reduced_motion(true);
+                        frozen.set(animation_advanced);
+                        phase.set(8);
+                    }
+                    8 => {
+                        assert_eq!(animation_advanced, frozen.get());
+                        ui.set_grid_top(1000.);
+                        phase.set(9);
+                    }
+                    9 if animations_empty => {
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
+                    _ => {}
                 }
-                4 if ui.get_account_cards().row_count()==1=>{
-                    assert_eq!(ui.get_account_cards().row_data(0).unwrap().id,"7");ui.invoke_navigate(0);phase.set(5);
-                }
-                5 if ui.get_account_cards().row_count()==0 && ui.get_page_ready()=>{
-                    assert_eq!(ui.get_account_avatar().size().width,0);assert_eq!(ui.get_pinterest_accounts(),2);
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("connected.png")).unwrap();}
-                    ui.set_busy(true);ui.set_page(1);ui.set_media_cards(ModelRc::default());phase.set(6);
-                }
-                6 if ui.get_page_ready()=>{
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("skeleton.png")).unwrap();}
-                    ui.set_busy(false);ui.set_page(2);ui.set_system_reduced_motion(false);ui.set_reduced_motion(false);ui.set_performance_mode(false);
-                    ui.set_media_cards(ModelRc::new(VecModel::from(vec![MediaCard{key:"openverse:animated-fixture".into(),py:0.,card_height:100.,..Default::default()}])));
-                    let frames=(0..2).map(|p|crate::animation::Frame{width:1,height:1,pixels:vec![p*100,92,246,255],delay:Duration::from_millis(80)}).collect();
-                    ctx.preview_animations.lock().unwrap().insert("openverse:animated-fixture".into(),frames,ctx.generation.load(Ordering::SeqCst));phase.set(7);
-                }
-                7 if animation_advanced>0=>{
-                    assert!(ui.get_media_cards().row_data(0).unwrap().thumbnail.size().width>0);ui.set_reduced_motion(true);frozen.set(animation_advanced);phase.set(8);
-                }
-                8=>{
-                    assert_eq!(animation_advanced,frozen.get());
-                    ui.set_grid_top(1000.);phase.set(9);
-                }
-                9 if animations_empty=>{
-                    let _=ui.hide();let _=slint::quit_event_loop();
-                }
-                _=>{}
-            }
-        });
+            },
+        );
     }
     let ctx = context.clone();
     animation_timer.start(
@@ -3343,25 +3455,52 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             {
-                let mut previews=ctx.preview_animations.lock().unwrap();
-                if ui.get_show_viewer() || !matches!(ui.get_page(),1|2|7|8) || ui.get_show_metadata_filters() || ui.get_show_search_options() {
+                let mut previews = ctx.preview_animations.lock().unwrap();
+                if ui.get_show_viewer()
+                    || !matches!(ui.get_page(), 1 | 2 | 7 | 8)
+                    || ui.get_show_metadata_filters()
+                    || ui.get_show_search_options()
+                {
                     previews.items.clear();
-                }else {
-                    let model=ui.get_media_cards();
-                    previews.items.retain(|key,p|p.generation==ctx.generation.load(Ordering::SeqCst) && model.iter().any(|card|card.key.as_str()==key && card.py+card.card_height>=ui.get_grid_top() && card.py<=ui.get_grid_top()+ui.get_grid_viewport_height()));
-                    let mut advanced=0;
-                    for (key,p) in &mut previews.items {
-                        if ui.get_effective_reduced_motion(){p.deadline=std::time::Instant::now();continue;}
-                        if std::time::Instant::now()<p.deadline {continue;}
-                        if let Some((index,mut card))=model.iter().enumerate().find(|(_,card)|card.key.as_str()==key) {
-                            let frame=&p.frames[p.position];
-                            card.thumbnail=slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&frame.pixels,frame.width,frame.height));
-                            model.set_row_data(index,card);
-                            advanced+=1;
-                            p.position=(p.position+1)%p.frames.len();p.deadline=std::time::Instant::now()+frame.delay;
+                } else {
+                    let model = ui.get_media_cards();
+                    previews.items.retain(|key, p| {
+                        p.generation == ctx.generation.load(Ordering::SeqCst)
+                            && model.iter().any(|card| {
+                                card.key.as_str() == key
+                                    && card.py + card.card_height >= ui.get_grid_top()
+                                    && card.py <= ui.get_grid_top() + ui.get_grid_viewport_height()
+                            })
+                    });
+                    let mut advanced = 0;
+                    for (key, p) in &mut previews.items {
+                        if ui.get_effective_reduced_motion() {
+                            p.deadline = std::time::Instant::now();
+                            continue;
+                        }
+                        if std::time::Instant::now() < p.deadline {
+                            continue;
+                        }
+                        if let Some((index, mut card)) = model
+                            .iter()
+                            .enumerate()
+                            .find(|(_, card)| card.key.as_str() == key)
+                        {
+                            let frame = &p.frames[p.position];
+                            card.thumbnail = slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+                                slint::Rgba8Pixel,
+                            >::clone_from_slice(
+                                &frame.pixels,
+                                frame.width,
+                                frame.height,
+                            ));
+                            model.set_row_data(index, card);
+                            advanced += 1;
+                            p.position = (p.position + 1) % p.frames.len();
+                            p.deadline = std::time::Instant::now() + frame.delay;
                         }
                     }
-                    previews.advanced+=advanced;
+                    previews.advanced += advanced;
                 }
             }
             let mut state = ctx.playback.lock().unwrap();

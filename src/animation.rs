@@ -9,12 +9,17 @@ pub struct Frame {
     pub delay: Duration,
 }
 pub fn decode(bytes: &[u8]) -> Result<Vec<Frame>, String> {
-    decode_bounded(bytes,800,32*1024*1024,120)
+    decode_bounded(bytes, 800, 32 * 1024 * 1024, 120)
 }
 pub fn decode_preview(bytes: &[u8]) -> Result<Vec<Frame>, String> {
-    decode_bounded(bytes,240,4*1024*1024,60)
+    decode_bounded(bytes, 240, 4 * 1024 * 1024, 60)
 }
-fn decode_bounded(bytes: &[u8], side:u32, budget:usize, count:usize) -> Result<Vec<Frame>, String> {
+fn decode_bounded(
+    bytes: &[u8],
+    side: u32,
+    budget: usize,
+    count: usize,
+) -> Result<Vec<Frame>, String> {
     let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(2048);
@@ -25,7 +30,7 @@ fn decode_bounded(bytes: &[u8], side:u32, budget:usize, count:usize) -> Result<V
             let mut decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes))
                 .map_err(|e| e.to_string())?;
             decoder.set_limits(limits).map_err(|e| e.to_string())?;
-            collect(decoder.into_frames(),side,budget,count)
+            collect(decoder.into_frames(), side, budget, count)
         }
         image::ImageFormat::WebP => {
             let mut decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))
@@ -34,15 +39,20 @@ fn decode_bounded(bytes: &[u8], side:u32, budget:usize, count:usize) -> Result<V
                 return Ok(vec![]);
             }
             decoder.set_limits(limits).map_err(|e| e.to_string())?;
-            collect(decoder.into_frames(),side,budget,count)
+            collect(decoder.into_frames(), side, budget, count)
         }
         _ => Ok(vec![]),
     }
 }
-fn collect(frames: image::Frames<'_>,side:u32,budget:usize,count:usize) -> Result<Vec<Frame>, String> {
+fn collect(
+    frames: image::Frames<'_>,
+    side: u32,
+    budget: usize,
+    count: usize,
+) -> Result<Vec<Frame>, String> {
     let mut output = Vec::new();
     let mut used = 0usize;
-    for frame in frames.take(count+1) {
+    for frame in frames.take(count + 1) {
         if output.len() == count {
             return Err(format!("Animation exceeds {count}-frame playback budget"));
         }
@@ -99,7 +109,10 @@ mod tests {
         assert_ne!(frames[0].pixels, frames[1].pixels);
         assert_eq!(frames[0].delay, Duration::from_millis(40));
         assert_eq!(frames[1].delay, Duration::from_millis(90));
-        let previews=decode_preview(&bytes).unwrap();assert_eq!(previews.len(),2);assert_ne!(previews[0].pixels,previews[1].pixels);assert!(previews.iter().all(|p|p.width<=240 && p.height<=240));
+        let previews = decode_preview(&bytes).unwrap();
+        assert_eq!(previews.len(), 2);
+        assert_ne!(previews[0].pixels, previews[1].pixels);
+        assert!(previews.iter().all(|p| p.width <= 240 && p.height <= 240));
     }
     #[test]
     fn invalid_animation_fails() {
