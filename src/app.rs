@@ -726,9 +726,15 @@ impl Context {
                 detail: format!(
                     "{} · {}{}{}{}",
                     id,
-                    if w.page==0 {"No successful page".to_owned()} else {format!("page {}",w.page)},
+                    if w.page == 0 {
+                        "No successful page".to_owned()
+                    } else {
+                        format!("page {}", w.page)
+                    },
                     if w.busy { " · loading" } else { "" },
-                    w.failed.map(|page|format!(" · failed page {page}")).unwrap_or_default(),
+                    w.failed
+                        .map(|page| format!(" · failed page {page}"))
+                        .unwrap_or_default(),
                     if w.error.is_empty() {
                         String::new()
                     } else {
@@ -2343,8 +2349,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     drop(browser);
                     assert!(ctx.media.lock().unwrap().is_empty());
                     assert!(storage::search_history("").unwrap().is_empty());
-                    let row=ui.get_browse_rows().row_data(0).expect("failed provider row");
-                    assert!(row.detail.contains("No successful page"));assert!(row.detail.contains("failed page 1"));assert!(!row.detail.contains("{\""),"Raw provider protocol JSON leaked into error copy");
+                    let row = ui
+                        .get_browse_rows()
+                        .row_data(0)
+                        .expect("failed provider row");
+                    assert!(row.detail.contains("No successful page"));
+                    assert!(row.detail.contains("failed page 1"));
+                    assert!(
+                        !row.detail.contains("{\""),
+                        "Raw provider protocol JSON leaked into error copy"
+                    );
                     if let Some(snapshot) = snapshot_argument() {
                         save_snapshot(&ui, &snapshot).expect("actual offline retry snapshot");
                     }
