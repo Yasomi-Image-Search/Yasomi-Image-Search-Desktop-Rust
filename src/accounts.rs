@@ -420,20 +420,21 @@ impl Manager {
         self.view_cancel.lock().unwrap().cancel();
         let cancel = self.cancel.lock().unwrap().child_token();
         *self.view_cancel.lock().unwrap() = cancel.clone();
-        let cards = shown
-            .iter()
-            .map(|item| crate::AccountCard {
-                id: item.id.clone().into(),
-                title: item.title.clone().into(),
-                detail: item.detail.clone().into(),
-                board: item.board,
-                preview: slint::Image::default(),
-            })
-            .collect::<Vec<_>>();
+        let cards = shown.clone();
         let current = self.generation.clone();
         let view_cancel = cancel.clone();
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
             if current.load(Ordering::SeqCst) == generation && !view_cancel.is_cancelled() {
+                let cards = cards
+                    .into_iter()
+                    .map(|item| crate::AccountCard {
+                        id: item.id.into(),
+                        title: item.title.into(),
+                        detail: item.detail.into(),
+                        board: item.board,
+                        preview: slint::Image::default(),
+                    })
+                    .collect::<Vec<_>>();
                 ui.set_account_cards(ModelRc::new(VecModel::from(cards)));
                 ui.set_account_local_page(page as i32);
                 ui.set_account_local_more(more);

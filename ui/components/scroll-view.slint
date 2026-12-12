@@ -19,7 +19,7 @@ component ScrollRail inherits Rectangle {
         width: root.horizontal ? root.thumb-size : parent.width - 4px;
         height: root.horizontal ? parent.height - 4px : root.thumb-size;
         border-radius: 5px;
-        background: touch.pressed || touch.has-hover ? Theme.focus : Theme.accent;
+        background: touch.pressed || touch.has-hover ? Theme.focus : (Theme.light ? #7c3aed : #a78bfa);
         animate background {duration:Theme.performance?0ms:100ms;}
     }
     touch := TouchArea {
