@@ -1273,7 +1273,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             match public_https(&media.source_url) {
                 Ok(url)=>{
                     ctx.status("Opening the original source. Use its Report or contact/moderation options; no report has been submitted by Yasomi.");
-                    ctx.runtime.spawn_blocking(move || {let _=open::that(url.as_str());});
+                    let worker=ctx.clone();
+                    ctx.runtime.spawn_blocking(move || {if open::that(url.as_str()).is_err(){worker.status("Could not open the original platform in your system browser. Copy its source URL and follow the platform's reporting/contact instructions.");}});
                 }
                 Err(error)=>ctx.status(error),
             }
@@ -3482,6 +3483,34 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .width
                                 > 0
                         );
+                        frozen.set(animation_advanced);
+                        ui.set_show_metadata_filters(true);
+                        phase.set(12);
+                    }
+                    12 => {
+                        assert_eq!(animation_advanced, frozen.get());
+                        assert!(!animations_empty);
+                        ui.set_show_metadata_filters(false);
+                        phase.set(13);
+                    }
+                    13 if animation_advanced > frozen.get() => {
+                        ui.invoke_view(0);
+                        phase.set(14);
+                    }
+                    14 if ui.get_show_viewer() => {
+                        frozen.set(animation_advanced);
+                        phase.set(16);
+                    }
+                    16 => {
+                        assert_eq!(animation_advanced, frozen.get());
+                        assert!(!animations_empty);
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("viewer.png")).unwrap();
+                        }
+                        ui.invoke_close_viewer();
+                        phase.set(15);
+                    }
+                    15 if !ui.get_show_viewer() && animation_advanced > frozen.get() => {
                         ui.set_reduced_motion(true);
                         frozen.set(animation_advanced);
                         phase.set(9);
@@ -3510,11 +3539,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             {
                 let mut previews = ctx.preview_animations.lock().unwrap();
-                if ui.get_show_viewer()
-                    || !matches!(ui.get_page(), 1 | 2 | 7 | 8)
-                    || ui.get_show_metadata_filters()
-                    || ui.get_show_search_options()
-                {
+                if !matches!(ui.get_page(), 1 | 2 | 7 | 8) {
                     previews.items.clear();
                 } else {
                     let model = ui.get_media_cards();
@@ -3528,7 +3553,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     });
                     let mut advanced = 0;
                     for (key, p) in &mut previews.items {
-                        if ui.get_effective_reduced_motion() {
+                        if ui.get_effective_reduced_motion()
+                            || ui.get_show_viewer()
+                            || ui.get_show_metadata_filters()
+                            || ui.get_show_search_options()
+                        {
                             p.deadline = std::time::Instant::now();
                             continue;
                         }

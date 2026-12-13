@@ -146,10 +146,17 @@ impl Manager {
                 return;
             }
             if board {
+                if let Some(ui) = m.ui.upgrade() {
+                    ui.set_account_board(id.clone().into());
+                }
                 m.request("pins".into(), id);
             } else {
+                let manager = m.clone();
+                let generation = m.generation.load(Ordering::SeqCst);
                 m.runtime.spawn_blocking(move || {
-                    let _ = open::that(format!("https://www.pinterest.com/pin/{id}/"));
+                    if open::that(format!("https://www.pinterest.com/pin/{id}/")).is_err() {
+                        manager.message_for(generation, "Could not open Pinterest in the system browser.");
+                    }
                 });
             }
         });
