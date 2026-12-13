@@ -3351,21 +3351,26 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         assert!(ui.get_account_profile().contains("Synthetic"));
                         assert_eq!(ui.get_pinterest_accounts(), 2);
                         assert_eq!(ui.get_account_index(), 0);
-                        assert_eq!(ui.get_account_names().row_data(0).unwrap(), "Synthetic account A");
+                        assert_eq!(
+                            ui.get_account_names().row_data(0).unwrap(),
+                            "Synthetic account A"
+                        );
                         assert!(ui.get_account_avatar().size().width > 0);
                         if let Some(path) = snapshot_argument() {
                             save_snapshot(&ui, &path.with_extension("boards.png")).unwrap();
                         }
-                        ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-                            position: slint::LogicalPosition::new(800., 650.),
-                            delta_x: 0.,
-                            delta_y: -180.,
-                        });
+                        ui.window()
+                            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                                position: slint::LogicalPosition::new(800., 650.),
+                                delta_x: 0.,
+                                delta_y: -180.,
+                            });
                         phase.set(11);
                     }
                     11 if ui.get_account_scroll_y() < 0. => {
                         if let Some(path) = snapshot_argument() {
-                            save_snapshot(&ui, &path.with_extension("boards-scrolled.png")).unwrap();
+                            save_snapshot(&ui, &path.with_extension("boards-scrolled.png"))
+                                .unwrap();
                         }
                         ui.invoke_account_turn(1);
                         phase.set(2);
@@ -3382,7 +3387,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .is_some_and(|card| !card.board) =>
                     {
                         assert_eq!(ui.get_account_index(), 1);
-                        assert_eq!(ui.get_account_names().row_data(1).unwrap(), "Synthetic account B");
+                        assert_eq!(
+                            ui.get_account_names().row_data(1).unwrap(),
+                            "Synthetic account B"
+                        );
                         if let Some(path) = snapshot_argument() {
                             save_snapshot(&ui, &path.with_extension("pins.png")).unwrap();
                         }
@@ -3425,12 +3433,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 ("content_rating".into(), "safe".into()),
                                 ("mime_type".into(), "image/gif".into()),
                                 ("media_type".into(), "gif".into()),
-                            ].into(),
+                            ]
+                            .into(),
                             ..Default::default()
                         }];
-                        ctx.thumbnails.lock().unwrap().insert("openverse:animated-fixture".into(), Thumbnail {
-                            width: 1, height: 1, pixels: Arc::new(vec![139,92,246,255]),
-                        });
+                        ctx.thumbnails.lock().unwrap().insert(
+                            "openverse:animated-fixture".into(),
+                            Thumbnail {
+                                width: 1,
+                                height: 1,
+                                pixels: Arc::new(vec![139, 92, 246, 255]),
+                            },
+                        );
                         ctx.render(ctx.generation.load(Ordering::SeqCst));
                         phase.set(7);
                     }
@@ -3438,15 +3452,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let mut bytes = Vec::new();
                         {
                             let mut encoder = image::codecs::gif::GifEncoder::new(&mut bytes);
-                            for color in [[139,92,246,255],[196,168,255,255]] {
-                                encoder.encode_frame(image::Frame::from_parts(
-                                    image::RgbaImage::from_pixel(2,2,image::Rgba(color)),0,0,
-                                    image::Delay::from_numer_denom_ms(80,1),
-                                )).unwrap();
+                            for color in [[139, 92, 246, 255], [196, 168, 255, 255]] {
+                                encoder
+                                    .encode_frame(image::Frame::from_parts(
+                                        image::RgbaImage::from_pixel(2, 2, image::Rgba(color)),
+                                        0,
+                                        0,
+                                        image::Delay::from_numer_denom_ms(80, 1),
+                                    ))
+                                    .unwrap();
                             }
                         }
                         let frames = crate::animation::decode_preview(&bytes).unwrap();
-                        assert_eq!(frames.len(),2);
+                        assert_eq!(frames.len(), 2);
                         ctx.preview_animations.lock().unwrap().insert(
                             "openverse:animated-fixture".into(),
                             frames,
