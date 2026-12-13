@@ -620,7 +620,7 @@ impl Context {
                             revision: generation.to_string().into(),
                             downloadable: crate::downloads::download_permitted(media) && media.original_url.is_some(),
                             source_available: public_https(&media.source_url).is_ok(),
-                            loading: !cache.contains_key(&key),
+                            loading: !cache.contains_key(&key) && media.preview_url.is_some(),
                             title: media.title.clone().into(),
                             subtitle: format!(
                                 "{} · {}{}",
@@ -3330,6 +3330,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 if !ctx.startup.is_ready() {
                     return;
                 }
+                if !account_fixture.labels_ready() {
+                    return;
+                }
                 let animation_advanced = ctx.preview_animations.lock().unwrap().advanced;
                 let animations_empty = ctx.preview_animations.lock().unwrap().items.is_empty();
                 match phase.get() {
@@ -3347,9 +3350,22 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         assert!(ui.get_account_cards().row_data(0).unwrap().board);
                         assert!(ui.get_account_profile().contains("Synthetic"));
                         assert_eq!(ui.get_pinterest_accounts(), 2);
+                        assert_eq!(ui.get_account_index(), 0);
+                        assert_eq!(ui.get_account_names().row_data(0).unwrap(), "Synthetic account A");
                         assert!(ui.get_account_avatar().size().width > 0);
                         if let Some(path) = snapshot_argument() {
                             save_snapshot(&ui, &path.with_extension("boards.png")).unwrap();
+                        }
+                        ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                            position: slint::LogicalPosition::new(800., 650.),
+                            delta_x: 0.,
+                            delta_y: -180.,
+                        });
+                        phase.set(11);
+                    }
+                    11 if ui.get_account_scroll_y() < 0. => {
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("boards-scrolled.png")).unwrap();
                         }
                         ui.invoke_account_turn(1);
                         phase.set(2);
@@ -3365,6 +3381,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .row_data(0)
                         .is_some_and(|card| !card.board) =>
                     {
+                        assert_eq!(ui.get_account_index(), 1);
+                        assert_eq!(ui.get_account_names().row_data(1).unwrap(), "Synthetic account B");
                         if let Some(path) = snapshot_argument() {
                             save_snapshot(&ui, &path.with_extension("pins.png")).unwrap();
                         }
@@ -3397,28 +3415,46 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         ui.set_system_reduced_motion(false);
                         ui.set_reduced_motion(false);
                         ui.set_performance_mode(false);
-                        ui.set_media_cards(ModelRc::new(VecModel::from(vec![MediaCard {
-                            key: "openverse:animated-fixture".into(),
-                            py: 0.,
-                            card_height: 100.,
+                        *ctx.media.lock().unwrap() = vec![Media {
+                            provider: "openverse".into(),
+                            id: "animated-fixture".into(),
+                            title: "Synthetic GIF decoder and native model fixture".into(),
+                            source_url: "https://openverse.org/".into(),
+                            license: Some("cc0".into()),
+                            extra: [
+                                ("content_rating".into(), "safe".into()),
+                                ("mime_type".into(), "image/gif".into()),
+                                ("media_type".into(), "gif".into()),
+                            ].into(),
                             ..Default::default()
-                        }])));
-                        let frames = (0..2)
-                            .map(|p| crate::animation::Frame {
-                                width: 1,
-                                height: 1,
-                                pixels: vec![p * 100, 92, 246, 255],
-                                delay: Duration::from_millis(80),
-                            })
-                            .collect();
+                        }];
+                        ctx.thumbnails.lock().unwrap().insert("openverse:animated-fixture".into(), Thumbnail {
+                            width: 1, height: 1, pixels: Arc::new(vec![139,92,246,255]),
+                        });
+                        ctx.render(ctx.generation.load(Ordering::SeqCst));
+                        phase.set(7);
+                    }
+                    7 if ui.get_media_cards().row_count() == 1 => {
+                        let mut bytes = Vec::new();
+                        {
+                            let mut encoder = image::codecs::gif::GifEncoder::new(&mut bytes);
+                            for color in [[139,92,246,255],[196,168,255,255]] {
+                                encoder.encode_frame(image::Frame::from_parts(
+                                    image::RgbaImage::from_pixel(2,2,image::Rgba(color)),0,0,
+                                    image::Delay::from_numer_denom_ms(80,1),
+                                )).unwrap();
+                            }
+                        }
+                        let frames = crate::animation::decode_preview(&bytes).unwrap();
+                        assert_eq!(frames.len(),2);
                         ctx.preview_animations.lock().unwrap().insert(
                             "openverse:animated-fixture".into(),
                             frames,
                             ctx.generation.load(Ordering::SeqCst),
                         );
-                        phase.set(7);
+                        phase.set(8);
                     }
-                    7 if animation_advanced > 0 => {
+                    8 if animation_advanced > 0 => {
                         assert!(
                             ui.get_media_cards()
                                 .row_data(0)
@@ -3430,14 +3466,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         );
                         ui.set_reduced_motion(true);
                         frozen.set(animation_advanced);
-                        phase.set(8);
-                    }
-                    8 => {
-                        assert_eq!(animation_advanced, frozen.get());
-                        ui.set_grid_top(1000.);
                         phase.set(9);
                     }
-                    9 if animations_empty => {
+                    9 => {
+                        assert_eq!(animation_advanced, frozen.get());
+                        ui.set_grid_top(1000.);
+                        phase.set(10);
+                    }
+                    10 if animations_empty => {
                         let _ = ui.hide();
                         let _ = slint::quit_event_loop();
                     }

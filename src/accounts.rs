@@ -3,7 +3,7 @@ use crate::{AppWindow, storage};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use yasomi_engine::{
     CancellationToken,
@@ -27,25 +27,29 @@ pub struct Manager {
     local_page: Mutex<usize>,
     view_cancel: Mutex<CancellationToken>,
     image_slots: Arc<tokio::sync::Semaphore>,
+    labels_loaded: AtomicBool,
 }
 impl Manager {
+    pub fn labels_ready(&self) -> bool {
+        self.labels_loaded.load(Ordering::SeqCst)
+    }
     pub fn seed_fixture(self: &Arc<Self>, boards: bool) {
         assert!(std::env::args().any(|a| a == "--ux-smoke") && storage::isolated_run());
         let (generation, _) = self.begin();
+        let profiles = ["A", "B"].map(|name| AccountProfile {
+            id: format!("fixture-{name}"),
+            username: format!("Synthetic account {name}"),
+            avatar_url: None,
+        });
+        *self.active.lock().unwrap() = profiles[usize::from(!boards)].id.clone();
+        *self.profiles.lock().unwrap() = profiles.to_vec();
+        self.refresh_names();
         *self.operation.lock().unwrap() = if boards { "boards" } else { "pins" }.into();
         *self.content.lock().unwrap()=(1..=7).map(|id|if boards {serde_json::json!({"id":id.to_string(),"name":format!("Fixture board {id}"),"pin_count":3,"description":"Synthetic authorized read-only board schema"})}else{serde_json::json!({"id":id.to_string(),"title":format!("Fixture Pin {id}"),"description":"Synthetic private Pin schema; never written to library"})}).collect();
-        self.show_profile(
-            generation,
-            AccountProfile {
-                id: "fixture-profile".into(),
-                username: "Synthetic account fixture".into(),
-                avatar_url: None,
-            },
-        );
+        self.show_profile(generation, profiles[usize::from(!boards)].clone());
         let current = self.generation.clone();
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
             if current.load(Ordering::SeqCst) == generation {
-                ui.set_pinterest_accounts(2);
                 ui.set_account_avatar(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
                     slint::Rgba8Pixel,
                 >::clone_from_slice(
@@ -77,6 +81,7 @@ impl Manager {
             local_page: Mutex::default(),
             view_cancel: Mutex::new(CancellationToken::new()),
             image_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            labels_loaded: AtomicBool::new(false),
         });
         let m = manager.clone();
         ui.on_connect_account(move || {
@@ -158,6 +163,7 @@ impl Manager {
                 }
                 _ => m.message("Could not load local account labels. Credentials were preserved."),
             }
+            m.labels_loaded.store(true, Ordering::SeqCst);
         });
         manager
     }
@@ -176,17 +182,18 @@ impl Manager {
     fn refresh_names(&self) {
         let expected = self.generation.load(Ordering::SeqCst);
         let generation = self.generation.clone();
-        let names = self
-            .profiles
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|p| p.username.clone().into())
+        let profiles = self.profiles.lock().unwrap().clone();
+        let active = self.active.lock().unwrap().clone();
+        let selected = profiles.iter().position(|p| p.id == active);
+        let names = profiles
+            .into_iter()
+            .map(|p| p.username.into())
             .collect::<Vec<_>>();
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
             if generation.load(Ordering::SeqCst) == expected {
                 ui.set_pinterest_accounts(names.len() as i32);
                 ui.set_account_names(ModelRc::new(VecModel::from(names)));
+                ui.set_account_index(selected.map(|index| index as i32).unwrap_or(-1));
             }
         });
     }
@@ -205,6 +212,8 @@ impl Manager {
             if generation.load(Ordering::SeqCst) == expected {
                 ui.set_account_cards(ModelRc::default());
                 ui.set_account_avatar(slint::Image::default());
+                ui.set_account_scroll_y(0.);
+                ui.set_confirm_disconnect(false);
                 ui.set_account_profile(
                     "No account selected. Private previews remain in memory only.".into(),
                 );
@@ -581,6 +590,7 @@ mod tests {
             local_page: Mutex::default(),
             view_cancel: Mutex::new(CancellationToken::new()),
             image_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            labels_loaded: AtomicBool::new(true),
         };
         let client = PinterestClient::new(yasomi_engine::accounts::TokenSet {
             access_token: "synthetic-test-token".into(),

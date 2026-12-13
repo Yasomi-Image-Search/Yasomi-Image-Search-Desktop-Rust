@@ -33,6 +33,7 @@ export component AppWindow inherits Window {
     in property <[AccountCard]> account-cards;
     in-out property <int> account-local-page:0;
     in-out property <bool> account-local-more:false;
+    in-out property <length> account-scroll-y:0px;
     callback account-turn(int);
     callback account-open(string,bool);
     callback report-content;
@@ -295,9 +296,6 @@ export component AppWindow inherits Window {
             }
             Text { text: root.status; color: Theme.muted; font-size: 13px; wrap: word-wrap; min-height: 32px; }
             if !root.preferences-ready && !root.preferences-failed : Image {source:@image-url("../assets/splash.svg");height:110px;image-fit:contain;}
-            if root.busy && root.media-cards.length==0 : HorizontalLayout {height:140px;spacing:12px;
-                for index in 3 : GlassPanel {horizontal-stretch:1;VerticalLayout {padding:12px;Rectangle {background:Theme.hover;border-radius:10px;vertical-stretch:1;}Rectangle {height:10px;background:Theme.border;border-radius:5px;}Rectangle {height:10px;width:65%;background:Theme.border;border-radius:5px;}}}
-            }
             if root.preference-write-failed : Text {text:root.preference-save-status;color:Theme.focus;wrap:word-wrap;font-size:12px;}
             if page == 0 : GlassPanel {
                 height: 122px;
@@ -436,6 +434,9 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+            if root.busy && root.media-cards.length==0 && (page==1 || page==7) && !root.show-metadata-filters && !root.show-search-options : HorizontalLayout {height:140px;spacing:12px;
+                for index in 3 : GlassPanel {horizontal-stretch:1;VerticalLayout {padding:12px;Rectangle {background:Theme.hover;border-radius:10px;vertical-stretch:1;}Rectangle {height:10px;background:Theme.border;border-radius:5px;}Rectangle {height:10px;width:65%;background:Theme.border;border-radius:5px;}}}
+            }
             if (page == 1 || page == 2 || page == 7 || page == 8) && !root.show-metadata-filters && !root.show-search-options : results-scroll := ScrollView {
                 content-height: max(self.visible-height, root.grid-height * 1px);
                 content-width: max(self.visible-width,root.grid-content-width*1px);
@@ -526,7 +527,7 @@ export component AppWindow inherits Window {
                 } }
                 ScrollView { max-height: 180px; Text { text: root.local-summary; color: Theme.muted; wrap: word-wrap; } }
             }
-            if page == 5 : ScrollView { VerticalLayout { spacing: 8px;
+            if page == 5 : ScrollView { content-y <=> root.account-scroll-y; VerticalLayout { spacing: 8px;
                 HorizontalLayout {height:64px;
                     Image {source:root.account-avatar;width:56px;height:56px;image-fit:contain;}
                     Text {text:root.account-profile;color:Theme.text;wrap:word-wrap;vertical-alignment:center;}
@@ -538,8 +539,8 @@ export component AppWindow inherits Window {
                 }
                 HorizontalLayout {
                     ComboBox {enabled:root.preferences-ready; model: root.account-names; current-index <=> root.account-index; selected(value) => { root.switch-account(); } }
-                    Action { label: "Switch account"; activated => { root.switch-account(); } }
-                    Action { label: "Disconnect"; enabled: root.confirm-disconnect; activated => { root.disconnect-account();root.confirm-disconnect = false; } }
+                    Action { label: "Switch account"; enabled:root.account-index>=0; activated => { root.switch-account(); } }
+                    Action { label: "Disconnect"; enabled: root.confirm-disconnect && root.account-index>=0; activated => { root.disconnect-account();root.confirm-disconnect = false; } }
                 }
                 CheckBox {enabled:root.preferences-ready; text: "Confirm removing the selected account from this device"; checked <=> root.confirm-disconnect; }
                 HorizontalLayout {
@@ -555,7 +556,7 @@ export component AppWindow inherits Window {
                         Image {source:card.preview;width:100px;image-fit:contain;}
                         VerticalLayout {
                             Text {text:card.title;color:Theme.text;overflow:elide;}
-                            Text {text:card.detail;color:Theme.muted;wrap:word-wrap;font-size:12px;overflow:elide;}
+                            Text {text:card.detail;color:Theme.muted;wrap:word-wrap;font-size:12px;overflow:elide;max-height:64px;}
                             Action {label:card.board?"View board Pins":"Open Pin on Pinterest ↗";activated=>{root.account-open(card.id,card.board);}}
                         }
                     }
