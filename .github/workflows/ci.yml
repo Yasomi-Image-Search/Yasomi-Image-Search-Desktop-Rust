@@ -208,7 +208,12 @@ jobs:
       - name: Native local history privacy and multi-image post navigation (Windows)
         if: runner.os == 'Windows'
         working-directory: desktop
-        run: ./tools/run-native-smoke.ps1 -Mode library-smoke -NoSystemFonts -Snapshot docs/screenshots/ci-library.png
+        run: |
+          foreach ($attempt in 1..3) {
+            $snapshot = if ($attempt -eq 1) { 'docs/screenshots/ci-library.png' } else { "docs/screenshots/ci-library-repeat$attempt.png" }
+            Write-Output "Independent native library/menu run $attempt of 3"
+            ./tools/run-native-smoke.ps1 -Mode library-smoke -NoSystemFonts -Snapshot $snapshot
+          }
       - name: Native corrupted database preservation and explicit retry (Windows)
         if: runner.os == 'Windows'
         working-directory: desktop

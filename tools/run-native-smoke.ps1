@@ -16,7 +16,8 @@ if ($NoSystemFonts) { $nativeArguments += '--no-system-fonts' }
 if ($Light) { $nativeArguments += '--light-smoke' }
 $errorLog = Join-Path (Get-Location) "target/native-$Mode-$Renderer.stderr.log"
 $env:RUST_BACKTRACE = '1'
-$process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -ArgumentList $nativeArguments -RedirectStandardError $errorLog -PassThru -WindowStyle Hidden
+$process = $null
+$launchNative = { Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -ArgumentList $nativeArguments -RedirectStandardError $errorLog -PassThru -WindowStyle Hidden }
 try {
     if ($Mode -eq 'library-smoke') {
         Add-Type -AssemblyName UIAutomationClient
@@ -53,6 +54,10 @@ public static class NativeMenuProbe {
         $itemType = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
         $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Open image')
         $condition = [System.Windows.Automation.AndCondition]::new($itemType, $named)
+        # Compile/load the external automation helper before the app's own
+        # watchdog starts. Helper setup must not consume its GUI test budget.
+        Write-Output 'Native menu helper prepared before launching the owned application.'
+        $process = & $launchNative
         $deadline = [DateTime]::UtcNow.AddSeconds(25)
         $activated = $false
         do {
@@ -78,14 +83,17 @@ public static class NativeMenuProbe {
         } while ([DateTime]::UtcNow -lt $deadline)
         if (-not $activated) { throw 'Owned native context-menu popup was not found.' }
     }
+    if ($null -eq $process) { $process = & $launchNative }
     $limit = if ($Mode -eq 'shutdown-smoke') { 12000 } elseif ($Mode -eq 'offline-smoke') { 75000 } else { 60000 }
     if (-not $process.WaitForExit($limit)) { throw "Native $Mode exceeded $($limit / 1000) seconds." }
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "Native $Mode failed with exit $($process.ExitCode)." }
     Write-Output "Native $Mode passed with $Renderer."
 } finally {
-    $process.Refresh()
-    if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    if ($null -ne $process) {
+        $process.Refresh()
+        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
+    }
     if (Test-Path -LiteralPath $errorLog) { Get-Content -LiteralPath $errorLog }
-    $process.Dispose()
 }
