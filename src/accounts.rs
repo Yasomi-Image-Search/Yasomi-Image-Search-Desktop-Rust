@@ -155,7 +155,10 @@ impl Manager {
                 let generation = m.generation.load(Ordering::SeqCst);
                 m.runtime.spawn_blocking(move || {
                     if open::that(format!("https://www.pinterest.com/pin/{id}/")).is_err() {
-                        manager.message_for(generation, "Could not open Pinterest in the system browser.");
+                        manager.message_for(
+                            generation,
+                            "Could not open Pinterest in the system browser.",
+                        );
                     }
                 });
             }
