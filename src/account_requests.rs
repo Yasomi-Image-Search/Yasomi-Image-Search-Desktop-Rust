@@ -9,7 +9,10 @@ pub enum Operation {
 }
 impl Operation {
     pub fn name(self) -> &'static str {
-        match self { Self::Boards => "boards", Self::Pins => "pins" }
+        match self {
+            Self::Boards => "boards",
+            Self::Pins => "pins",
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +39,12 @@ pub fn failure(error: &EngineError, authorizing: bool) -> Failure {
         EngineError::Parse(_) | EngineError::Invalid(_) => ("Pinterest returned an invalid response or request. Check the board ID or retry; no raw response is displayed.".into(), false, true, 0),
         _ => ("Account request failed. Check the connection or retry the failed request.".into(), false, true, 0),
     };
-    Failure { message, reauthorize, retryable, delay_seconds }
+    Failure {
+        message,
+        reauthorize,
+        retryable,
+        delay_seconds,
+    }
 }
 #[derive(Default)]
 pub struct Retry {
@@ -45,7 +53,9 @@ pub struct Retry {
     blocked: bool,
 }
 impl Retry {
-    pub fn clear(&mut self) { *self = Self::default(); }
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
     pub fn record(&mut self, request: Request, failure: &Failure, now: Instant) {
         self.clear();
         if failure.retryable {
@@ -55,35 +65,73 @@ impl Retry {
         }
     }
     pub fn remaining(&self, now: Instant) -> u64 {
-        self.deadline.map(|deadline| {
-            let duration = deadline.saturating_duration_since(now);
-            duration.as_secs() + u64::from(duration.subsec_nanos() > 0)
-        }).unwrap_or(0)
+        self.deadline
+            .map(|deadline| {
+                let duration = deadline.saturating_duration_since(now);
+                duration.as_secs() + u64::from(duration.subsec_nanos() > 0)
+            })
+            .unwrap_or(0)
     }
     pub fn ready(&self, account: &str, now: Instant) -> Option<Request> {
-        self.request.as_ref().filter(|request| request.account == account && !self.blocked && self.remaining(now) == 0).cloned()
+        self.request
+            .as_ref()
+            .filter(|request| {
+                request.account == account && !self.blocked && self.remaining(now) == 0
+            })
+            .cloned()
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn request() -> Request { Request { account: "A".into(), operation: Operation::Pins, board: "123".into(), bookmark: Some("second-page".into()) } }
+    fn request() -> Request {
+        Request {
+            account: "A".into(),
+            operation: Operation::Pins,
+            board: "123".into(),
+            bookmark: Some("second-page".into()),
+        }
+    }
     #[test]
     fn retry_keeps_failed_cursor_and_scope_and_respects_monotonic_delay() {
-        let now=Instant::now();let mut retry=Retry::default();let original=request();
-        retry.record(original.clone(),&failure(&EngineError::RetryAfter {status:429,retry_after_secs:5},false),now);
-        assert!(retry.ready("A",now+Duration::from_secs(4)).is_none());
-        assert_eq!(retry.ready("A",now+Duration::from_secs(5)),Some(original));
-        assert!(retry.ready("B",now+Duration::from_secs(10)).is_none());
-        retry.clear();assert!(retry.ready("A",now+Duration::from_secs(10)).is_none());
+        let now = Instant::now();
+        let mut retry = Retry::default();
+        let original = request();
+        retry.record(
+            original.clone(),
+            &failure(
+                &EngineError::RetryAfter {
+                    status: 429,
+                    retry_after_secs: 5,
+                },
+                false,
+            ),
+            now,
+        );
+        assert!(retry.ready("A", now + Duration::from_secs(4)).is_none());
+        assert_eq!(
+            retry.ready("A", now + Duration::from_secs(5)),
+            Some(original)
+        );
+        assert!(retry.ready("B", now + Duration::from_secs(10)).is_none());
+        retry.clear();
+        assert!(retry.ready("A", now + Duration::from_secs(10)).is_none());
     }
     #[test]
     fn expired_and_missing_authorization_never_enable_blind_retry_or_echo_secrets() {
-        let now=Instant::now();let mut retry=Retry::default();
-        for error in [EngineError::Http(401),EngineError::Http(403),EngineError::Invalid("synthetic secret must not appear".into())] {
-            let notice=failure(&error,true);assert!(notice.reauthorize);assert!(!notice.message.contains("synthetic secret"));
-            retry.record(request(),&notice,now);assert!(retry.ready("A",now).is_none());
+        let now = Instant::now();
+        let mut retry = Retry::default();
+        for error in [
+            EngineError::Http(401),
+            EngineError::Http(403),
+            EngineError::Invalid("synthetic secret must not appear".into()),
+        ] {
+            let notice = failure(&error, true);
+            assert!(notice.reauthorize);
+            assert!(!notice.message.contains("synthetic secret"));
+            retry.record(request(), &notice, now);
+            assert!(retry.ready("A", now).is_none());
         }
-        assert!(failure(&EngineError::Http(503),false).retryable);
+        assert!(failure(&EngineError::Http(503), false).retryable);
     }
 }

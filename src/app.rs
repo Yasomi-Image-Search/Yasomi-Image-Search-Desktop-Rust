@@ -1284,7 +1284,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let account_fixture = account_manager.clone();
     let account_timer = slint::Timer::default();
     let account_clock = account_manager.clone();
-    account_timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || account_clock.tick());
+    account_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(1),
+        move || account_clock.tick(),
+    );
     crate::updates::bind(&ui, context.runtime.clone());
     context.refresh_system_motion();
     let motion_timer = slint::Timer::default();
@@ -3320,81 +3324,219 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let started = std::time::Instant::now();
         let phase = std::cell::Cell::new(0u8);
         let switched_at = std::cell::Cell::new(None::<std::time::Instant>);
-        let page = |first: u32, bookmark: Option<&str>| yasomi_engine::accounts::AccountPage {
+        let page = |first: u32, bookmark: Option<&str>| {
+            yasomi_engine::accounts::AccountPage {
             items: (first..first+7).map(|id|serde_json::json!({"id":id.to_string(),"title":format!("Injected account fixture Pin {id}"),"description":"Synthetic typed response; never a live Pinterest result"})).collect(),
             bookmark: bookmark.map(str::to_owned),
+        }
         };
-        account_error_timer.start(slint::TimerMode::Repeated, Duration::from_millis(150), move || {
-            assert!(started.elapsed()<Duration::from_secs(30),"Account error fixture phase {}",phase.get());
-            let Some(ui)=ctx.ui.upgrade() else { return; };
-            if !ctx.startup.is_ready() || !manager.labels_ready() { return; }
-            match phase.get() {
-                0=>{
-                    ui.invoke_navigate(5);ui.set_account_filter("".into());manager.seed_fixture(true);phase.set(1);
+        account_error_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(150),
+            move || {
+                assert!(
+                    started.elapsed() < Duration::from_secs(30),
+                    "Account error fixture phase {}",
+                    phase.get()
+                );
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                if !ctx.startup.is_ready() || !manager.labels_ready() {
+                    return;
                 }
-                1 if ui.get_account_avatar().size().width==1=>{
-                    ui.set_account_board("123".into());ui.set_account_avatar(slint::Image::default());
-                    manager.delayed_avatar_fixture(2,300);
-                    manager.queue_fixture(crate::accounts::FixtureReply::Page(page(101,Some("cursor-2"))),100);
-                    ui.invoke_account_request("pins".into());phase.set(2);
+                match phase.get() {
+                    0 => {
+                        ui.invoke_navigate(5);
+                        ui.set_account_filter("".into());
+                        manager.seed_fixture(true);
+                        phase.set(1);
+                    }
+                    1 if ui.get_account_avatar().size().width == 1 => {
+                        ui.set_account_board("123".into());
+                        ui.set_account_avatar(slint::Image::default());
+                        manager.delayed_avatar_fixture(2, 300);
+                        manager.queue_fixture(
+                            crate::accounts::FixtureReply::Page(page(101, Some("cursor-2"))),
+                            100,
+                        );
+                        ui.invoke_account_request("pins".into());
+                        phase.set(2);
+                    }
+                    2 if !ui.get_account_busy()
+                        && ui
+                            .get_account_cards()
+                            .row_data(0)
+                            .is_some_and(|c| c.id == "101")
+                        && ui.get_account_avatar().size().width == 2 =>
+                    {
+                        assert!(ui.get_account_has_next());
+                        assert!(ui.get_account_profile().contains("Synthetic account A"));
+                        manager.queue_fixture(crate::accounts::FixtureReply::Http(503), 100);
+                        ui.invoke_account_request("next".into());
+                        phase.set(3);
+                    }
+                    3 if !ui.get_account_busy()
+                        && ui.get_account_request_status().contains("503") =>
+                    {
+                        assert_eq!(ui.get_account_cards().row_count(), 4);
+                        assert_eq!(ui.get_account_cards().row_data(0).unwrap().id, "101");
+                        assert_eq!(ui.get_account_avatar().size().width, 2);
+                        assert!(ui.get_account_retry_enabled());
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("outage.png")).unwrap();
+                        }
+                        ui.set_account_board("999".into());
+                        manager.queue_fixture(
+                            crate::accounts::FixtureReply::Page(page(201, Some("cursor-3"))),
+                            100,
+                        );
+                        ui.invoke_account_request("retry".into());
+                        phase.set(4);
+                    }
+                    4 if !ui.get_account_busy()
+                        && ui
+                            .get_account_cards()
+                            .row_data(0)
+                            .is_some_and(|c| c.id == "201") =>
+                    {
+                        let calls = manager.fixture_calls();
+                        let last = calls.last().unwrap();
+                        assert_eq!(last.board, "123");
+                        assert_eq!(last.bookmark.as_deref(), Some("cursor-2"));
+                        assert_eq!(ui.get_account_board(), "999");
+                        manager.queue_fixture(crate::accounts::FixtureReply::Wait(2), 100);
+                        ui.invoke_account_request("next".into());
+                        phase.set(5);
+                    }
+                    5 if !ui.get_account_busy()
+                        && ui.get_account_request_status().contains("retry delay") =>
+                    {
+                        assert_eq!(ui.get_account_cards().row_data(0).unwrap().id, "201");
+                        assert!(ui.get_account_retry_seconds() > 0);
+                        assert!(!ui.get_account_retry_enabled());
+                        let count = manager.fixture_calls().len();
+                        ui.invoke_account_request("retry".into());
+                        assert_eq!(
+                            manager.fixture_calls().len(),
+                            count,
+                            "retry bypassed source delay"
+                        );
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("rate-limit.png")).unwrap();
+                        }
+                        phase.set(6);
+                    }
+                    6 if ui.get_account_retry_enabled() => {
+                        manager.queue_fixture(
+                            crate::accounts::FixtureReply::Page(
+                                yasomi_engine::accounts::AccountPage {
+                                    items: vec![],
+                                    bookmark: None,
+                                },
+                            ),
+                            100,
+                        );
+                        ui.invoke_account_request("retry".into());
+                        phase.set(7);
+                    }
+                    7 if !ui.get_account_busy()
+                        && ui.get_account_cards().row_count() == 0
+                        && ui.get_account_content().contains("No matching") =>
+                    {
+                        let calls = manager.fixture_calls();
+                        let last = calls.last().unwrap();
+                        assert_eq!(last.board, "123");
+                        assert_eq!(last.bookmark.as_deref(), Some("cursor-3"));
+                        assert_eq!(ui.get_account_avatar().size().width, 2);
+                        manager.queue_fixture(crate::accounts::FixtureReply::Http(401), 100);
+                        ui.invoke_account_request("pins".into());
+                        phase.set(8);
+                    }
+                    8 if ui
+                        .get_account_request_status()
+                        .contains("Authorization expired") =>
+                    {
+                        assert_eq!(ui.get_account_cards().row_count(), 0);
+                        assert_eq!(ui.get_account_avatar().size().width, 0);
+                        assert!(!ui.get_account_retry_enabled());
+                        assert!(!ui.get_account_has_next());
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("expired.png")).unwrap();
+                        }
+                        manager.queue_fixture(
+                            crate::accounts::FixtureReply::MissingAuthorization,
+                            100,
+                        );
+                        ui.invoke_account_request("pins".into());
+                        phase.set(9);
+                    }
+                    9 if ui
+                        .get_account_request_status()
+                        .contains("Stored authorization") =>
+                    {
+                        assert!(!ui.get_account_request_status().contains("synthetic secret"));
+                        manager.queue_fixture(crate::accounts::FixtureReply::Invalid, 100);
+                        ui.invoke_account_request("pins".into());
+                        phase.set(10);
+                    }
+                    10 if ui.get_account_request_status().contains("invalid response") => {
+                        assert!(ui.get_account_retry_enabled());
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("invalid.png")).unwrap();
+                        }
+                        manager.seed_fixture(true);
+                        manager.delayed_avatar_fixture(2, 500);
+                        manager.queue_fixture(crate::accounts::FixtureReply::Http(503), 600);
+                        ui.invoke_account_request("pins".into());
+                        phase.set(11);
+                    }
+                    11 if ui.get_account_busy() => {
+                        ui.set_account_board("888".into());
+                        ui.set_account_filter("private-A-filter".into());
+                        manager.seed_fixture(false);
+                        switched_at.set(Some(std::time::Instant::now()));
+                        phase.set(12);
+                    }
+                    12 if switched_at
+                        .get()
+                        .is_some_and(|t| t.elapsed() > Duration::from_millis(900)) =>
+                    {
+                        assert!(ui.get_account_profile().contains("Synthetic account B"));
+                        assert_eq!(ui.get_account_index(), 1);
+                        assert_eq!(ui.get_account_avatar().size().width, 1);
+                        assert!(ui.get_account_board().is_empty());
+                        assert!(ui.get_account_filter().is_empty());
+                        assert!(!ui.get_account_request_status().contains("503"));
+                        assert!(!ui.get_account_retry_enabled());
+                        assert!(!ui.get_account_busy());
+                        let worker = ctx.clone();
+                        phase.set(13);
+                        ctx.runtime.spawn_blocking(move || {
+                            let backup = storage::export_backup().unwrap();
+                            assert!(!backup.contains("Synthetic account"));
+                            assert!(!backup.contains("Injected account"));
+                            assert!(!backup.contains("cursor-"));
+                            assert!(storage::favorites("").unwrap().is_empty());
+                            assert!(storage::search_history("").unwrap().is_empty());
+                            assert!(storage::account_profiles().unwrap().is_empty());
+                            worker.status("Account fixture privacy/export boundary verified.");
+                        });
+                    }
+                    13 if ui
+                        .get_status()
+                        .starts_with("Account fixture privacy/export boundary verified") =>
+                    {
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path.with_extension("isolated.png")).unwrap();
+                        }
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
+                    _ => {}
                 }
-                2 if !ui.get_account_busy() && ui.get_account_cards().row_data(0).is_some_and(|c|c.id=="101") && ui.get_account_avatar().size().width==2=>{
-                    assert!(ui.get_account_has_next());assert!(ui.get_account_profile().contains("Synthetic account A"));
-                    manager.queue_fixture(crate::accounts::FixtureReply::Http(503),100);ui.invoke_account_request("next".into());phase.set(3);
-                }
-                3 if !ui.get_account_busy() && ui.get_account_request_status().contains("503")=>{
-                    assert_eq!(ui.get_account_cards().row_count(),4);assert_eq!(ui.get_account_cards().row_data(0).unwrap().id,"101");assert_eq!(ui.get_account_avatar().size().width,2);assert!(ui.get_account_retry_enabled());
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("outage.png")).unwrap();}
-                    ui.set_account_board("999".into());manager.queue_fixture(crate::accounts::FixtureReply::Page(page(201,Some("cursor-3"))),100);ui.invoke_account_request("retry".into());phase.set(4);
-                }
-                4 if !ui.get_account_busy() && ui.get_account_cards().row_data(0).is_some_and(|c|c.id=="201")=>{
-                    let calls=manager.fixture_calls();let last=calls.last().unwrap();assert_eq!(last.board,"123");assert_eq!(last.bookmark.as_deref(),Some("cursor-2"));assert_eq!(ui.get_account_board(),"999");
-                    manager.queue_fixture(crate::accounts::FixtureReply::Wait(2),100);ui.invoke_account_request("next".into());phase.set(5);
-                }
-                5 if !ui.get_account_busy() && ui.get_account_request_status().contains("retry delay")=>{
-                    assert_eq!(ui.get_account_cards().row_data(0).unwrap().id,"201");assert!(ui.get_account_retry_seconds()>0);assert!(!ui.get_account_retry_enabled());
-                    let count=manager.fixture_calls().len();ui.invoke_account_request("retry".into());assert_eq!(manager.fixture_calls().len(),count,"retry bypassed source delay");
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("rate-limit.png")).unwrap();}phase.set(6);
-                }
-                6 if ui.get_account_retry_enabled()=>{
-                    manager.queue_fixture(crate::accounts::FixtureReply::Page(yasomi_engine::accounts::AccountPage{items:vec![],bookmark:None}),100);ui.invoke_account_request("retry".into());phase.set(7);
-                }
-                7 if !ui.get_account_busy() && ui.get_account_cards().row_count()==0 && ui.get_account_content().contains("No matching")=>{
-                    let calls=manager.fixture_calls();let last=calls.last().unwrap();assert_eq!(last.board,"123");assert_eq!(last.bookmark.as_deref(),Some("cursor-3"));assert_eq!(ui.get_account_avatar().size().width,2);
-                    manager.queue_fixture(crate::accounts::FixtureReply::Http(401),100);ui.invoke_account_request("pins".into());phase.set(8);
-                }
-                8 if ui.get_account_request_status().contains("Authorization expired")=>{
-                    assert_eq!(ui.get_account_cards().row_count(),0);assert_eq!(ui.get_account_avatar().size().width,0);assert!(!ui.get_account_retry_enabled());assert!(!ui.get_account_has_next());
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("expired.png")).unwrap();}
-                    manager.queue_fixture(crate::accounts::FixtureReply::MissingAuthorization,100);ui.invoke_account_request("pins".into());phase.set(9);
-                }
-                9 if ui.get_account_request_status().contains("Stored authorization")=>{
-                    assert!(!ui.get_account_request_status().contains("synthetic secret"));manager.queue_fixture(crate::accounts::FixtureReply::Invalid,100);ui.invoke_account_request("pins".into());phase.set(10);
-                }
-                10 if ui.get_account_request_status().contains("invalid response")=>{
-                    assert!(ui.get_account_retry_enabled());
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("invalid.png")).unwrap();}
-                    manager.seed_fixture(true);manager.delayed_avatar_fixture(2,500);manager.queue_fixture(crate::accounts::FixtureReply::Http(503),600);ui.invoke_account_request("pins".into());phase.set(11);
-                }
-                11 if ui.get_account_busy()=>{
-                    manager.seed_fixture(false);switched_at.set(Some(std::time::Instant::now()));phase.set(12);
-                }
-                12 if switched_at.get().is_some_and(|t|t.elapsed()>Duration::from_millis(900))=>{
-                    assert!(ui.get_account_profile().contains("Synthetic account B"));assert_eq!(ui.get_account_index(),1);assert_eq!(ui.get_account_avatar().size().width,1);assert!(!ui.get_account_request_status().contains("503"));assert!(!ui.get_account_retry_enabled());assert!(!ui.get_account_busy());
-                    let worker=ctx.clone();phase.set(13);
-                    ctx.runtime.spawn_blocking(move || {
-                        let backup=storage::export_backup().unwrap();assert!(!backup.contains("Synthetic account"));assert!(!backup.contains("Injected account"));assert!(!backup.contains("cursor-"));
-                        assert!(storage::favorites("").unwrap().is_empty());assert!(storage::search_history("").unwrap().is_empty());assert!(storage::account_profiles().unwrap().is_empty());
-                        worker.status("Account fixture privacy/export boundary verified.");
-                    });
-                }
-                13 if ui.get_status().starts_with("Account fixture privacy/export boundary verified")=>{
-                    if let Some(path)=snapshot_argument(){save_snapshot(&ui,&path.with_extension("isolated.png")).unwrap();}
-                    let _=ui.hide();let _=slint::quit_event_loop();
-                }
-                _=>{}
-            }
-        });
+            },
+        );
     }
     let ux_timer = slint::Timer::default();
     if std::env::args().any(|a| a == "--ux-smoke") {

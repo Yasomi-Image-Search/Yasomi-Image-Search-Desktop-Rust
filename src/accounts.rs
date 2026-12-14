@@ -1,4 +1,5 @@
 //! Account data stays in memory; only profile labels and OS-vault session IDs persist.
+use crate::account_requests::{Operation, Request};
 use crate::{AppWindow, storage};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::sync::{
@@ -9,7 +10,6 @@ use yasomi_engine::{
     CancellationToken, EngineError,
     accounts::{AccountPage, AccountProfile, ConnectTransaction, PinterestClient},
 };
-use crate::account_requests::{Operation, Request};
 
 pub enum FixtureReply {
     Page(AccountPage),
@@ -49,7 +49,10 @@ impl Manager {
         self.labels_loaded.load(Ordering::SeqCst)
     }
     pub fn seed_fixture(self: &Arc<Self>, boards: bool) {
-        assert!(std::env::args().any(|a| matches!(a.as_str(), "--ux-smoke" | "--account-error-smoke")) && storage::isolated_run());
+        assert!(
+            std::env::args().any(|a| matches!(a.as_str(), "--ux-smoke" | "--account-error-smoke"))
+                && storage::isolated_run()
+        );
         let (generation, _) = self.begin();
         let profiles = ["A", "B"].map(|name| AccountProfile {
             id: format!("fixture-{name}"),
@@ -242,10 +245,12 @@ impl Manager {
         *self.local_page.lock().unwrap() = 0;
         let generation = self.generation.clone();
         let expected = generation.load(Ordering::SeqCst);
-        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+        let clear_ui = move |ui: AppWindow| {
             if generation.load(Ordering::SeqCst) == expected {
                 ui.set_account_cards(ModelRc::default());
                 ui.set_account_avatar(slint::Image::default());
+                ui.set_account_board("".into());
+                ui.set_account_filter("".into());
                 ui.set_account_scroll_y(0.);
                 ui.set_confirm_disconnect(false);
                 ui.set_account_busy(false);
@@ -254,10 +259,16 @@ impl Manager {
                 ui.set_account_has_next(false);
                 ui.set_account_request_status("".into());
                 ui.set_account_profile(
-                    "Private view cleared. Select or refresh the account to load its profile.".into(),
+                    "Private view cleared. Select or refresh the account to load its profile."
+                        .into(),
                 );
             }
-        });
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            clear_ui(ui);
+        } else {
+            let _ = self.ui.upgrade_in_event_loop(clear_ui);
+        }
         self.message(
             "Private account content was cleared. Select an account and request boards or Pins.",
         );
@@ -277,7 +288,9 @@ impl Manager {
     }
     fn finish_activity(self: &Arc<Self>, generation: u64) {
         let guard = self.cancel.lock().unwrap();
-        if !self.current(generation) { return; }
+        if !self.current(generation) {
+            return;
+        }
         self.busy.store(false, Ordering::SeqCst);
         drop(guard);
         self.publish_request_state(generation, None);
@@ -288,7 +301,9 @@ impl Manager {
     fn publish_request_state(self: &Arc<Self>, expected: u64, message: Option<String>) {
         let manager = self.clone();
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
-            if !manager.current(expected) { return; }
+            if !manager.current(expected) {
+                return;
+            }
             let account = manager.active.lock().unwrap().clone();
             let retry = manager.retry.lock().unwrap();
             let now = std::time::Instant::now();
@@ -297,10 +312,16 @@ impl Manager {
             ui.set_account_retry_enabled(!busy && retry.ready(&account, now).is_some());
             ui.set_account_retry_seconds(retry.remaining(now).min(i32::MAX as u64) as i32);
             ui.set_account_has_next(manager.bookmark.lock().unwrap().is_some());
-            if let Some(message) = message { ui.set_account_request_status(message.into()); }
+            if let Some(message) = message {
+                ui.set_account_request_status(message.into());
+            }
         });
     }
-    fn begin_request(self: &Arc<Self>, request: &Request, preserve: bool) -> (u64, CancellationToken) {
+    fn begin_request(
+        self: &Arc<Self>,
+        request: &Request,
+        preserve: bool,
+    ) -> (u64, CancellationToken) {
         let mut token = self.cancel.lock().unwrap();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         token.cancel();
@@ -327,14 +348,26 @@ impl Manager {
         } else { "Loading account content…" }.into()));
         (generation, token.clone())
     }
-    fn finish_request(self: &Arc<Self>, generation: u64, request: Request, result: Result<AccountPage, EngineError>, authorizing: bool) {
+    fn finish_request(
+        self: &Arc<Self>,
+        generation: u64,
+        request: Request,
+        result: Result<AccountPage, EngineError>,
+        authorizing: bool,
+    ) {
         let guard = self.cancel.lock().unwrap();
-        if !self.current(generation) || *self.active.lock().unwrap() != request.account { return; }
+        if !self.current(generation) || *self.active.lock().unwrap() != request.account {
+            return;
+        }
         self.busy.store(false, Ordering::SeqCst);
         let result = result.and_then(|page| {
-            if page.bookmark.as_ref().is_some_and(|s|s.len()>2048) {
-                Err(EngineError::Invalid("account pagination bookmark exceeds limit".into()))
-            } else { Ok(page) }
+            if page.bookmark.as_ref().is_some_and(|s| s.len() > 2048) {
+                Err(EngineError::Invalid(
+                    "account pagination bookmark exceeds limit".into(),
+                ))
+            } else {
+                Ok(page)
+            }
         });
         match result {
             Ok(page) => {
@@ -345,13 +378,18 @@ impl Manager {
                 drop(guard);
                 let manager = self.clone();
                 let _ = self.ui.upgrade_in_event_loop(move |ui| {
-                    if manager.current(generation) { manager.render_for(generation, &ui.get_account_filter()); }
+                    if manager.current(generation) {
+                        manager.render_for(generation, &ui.get_account_filter());
+                    }
                 });
                 self.publish_request_state(generation, Some(String::new()));
             }
             Err(error) => {
                 let notice = crate::account_requests::failure(&error, authorizing);
-                self.retry.lock().unwrap().record(request, &notice, std::time::Instant::now());
+                self.retry
+                    .lock()
+                    .unwrap()
+                    .record(request, &notice, std::time::Instant::now());
                 if notice.reauthorize {
                     self.content.lock().unwrap().clear();
                     *self.bookmark.lock().unwrap() = None;
@@ -372,7 +410,9 @@ impl Manager {
         }
     }
     fn show_profile(self: &Arc<Self>, generation: u64, profile: AccountProfile) {
-        if !self.current(generation) { return; }
+        if !self.current(generation) {
+            return;
+        }
         let epoch = self.profile_epoch.load(Ordering::SeqCst);
         let current = self.profile_epoch.clone();
         let name = profile.username;
@@ -394,11 +434,22 @@ impl Manager {
             });
         }
     }
-    fn publish_avatar(&self, epoch: u64, cancel: CancellationToken, width: u32, height: u32, pixels: Vec<u8>) {
+    fn publish_avatar(
+        &self,
+        epoch: u64,
+        cancel: CancellationToken,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+    ) {
         let current = self.profile_epoch.clone();
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
             if !cancel.is_cancelled() && current.load(Ordering::SeqCst) == epoch {
-                ui.set_account_avatar(slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels, width, height)));
+                ui.set_account_avatar(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+                    slint::Rgba8Pixel,
+                >::clone_from_slice(
+                    &pixels, width, height
+                )));
             }
         });
     }
@@ -409,7 +460,13 @@ impl Manager {
         let manager = self.clone();
         self.runtime.spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-            manager.publish_avatar(epoch, cancel, width, width, vec![139; (width * width * 4) as usize]);
+            manager.publish_avatar(
+                epoch,
+                cancel,
+                width,
+                width,
+                vec![139; (width * width * 4) as usize],
+            );
         });
     }
     fn current(&self, generation: u64) -> bool {
@@ -632,30 +689,79 @@ impl Manager {
         }
     }
     fn request(self: &Arc<Self>, operation: String, board: String) {
-        if !self.startup.is_ready() || self.busy.load(Ordering::SeqCst) { return; }
+        if !self.startup.is_ready() || self.busy.load(Ordering::SeqCst) {
+            return;
+        }
         let account = self.active.lock().unwrap().clone();
-        if account.is_empty() { self.message("Select a connected account first."); return; }
+        if account.is_empty() {
+            self.message("Select a connected account first.");
+            return;
+        }
         let now = std::time::Instant::now();
-        if self.retry.lock().unwrap().remaining(now) > 0 { self.tick(); return; }
+        if self.retry.lock().unwrap().remaining(now) > 0 {
+            self.tick();
+            return;
+        }
         let (request, preserve) = match operation.as_str() {
             "retry" => {
                 let retry = self.retry.lock().unwrap().ready(&account, now);
-                let Some(request) = retry else { self.tick(); return; };
+                let Some(request) = retry else {
+                    self.tick();
+                    return;
+                };
                 (request, true)
             }
             "next" => {
                 let bookmark = self.bookmark.lock().unwrap().clone();
-                if bookmark.is_none() { self.message("This account response did not supply another page."); return; }
-                let operation = if self.operation.lock().unwrap().as_str() == "boards" { Operation::Boards } else { Operation::Pins };
-                (Request { account, operation, board: self.board.lock().unwrap().clone(), bookmark }, true)
+                if bookmark.is_none() {
+                    self.message("This account response did not supply another page.");
+                    return;
+                }
+                let operation = if self.operation.lock().unwrap().as_str() == "boards" {
+                    Operation::Boards
+                } else {
+                    Operation::Pins
+                };
+                (
+                    Request {
+                        account,
+                        operation,
+                        board: self.board.lock().unwrap().clone(),
+                        bookmark,
+                    },
+                    true,
+                )
             }
-            "boards" => (Request { account, operation: Operation::Boards, board: String::new(), bookmark: None }, false),
+            "boards" => (
+                Request {
+                    account,
+                    operation: Operation::Boards,
+                    board: String::new(),
+                    bookmark: None,
+                },
+                false,
+            ),
             "pins" => {
                 let board = board.trim().to_owned();
                 if !board.is_empty() && crate::account_view::id(&board).is_none() {
-                    self.publish_request_state(self.generation.load(Ordering::SeqCst), Some("Use a numeric Pinterest board ID, or leave it blank for saved Pins.".into())); return;
+                    self.publish_request_state(
+                        self.generation.load(Ordering::SeqCst),
+                        Some(
+                            "Use a numeric Pinterest board ID, or leave it blank for saved Pins."
+                                .into(),
+                        ),
+                    );
+                    return;
                 }
-                (Request { account, operation: Operation::Pins, board, bookmark: None }, false)
+                (
+                    Request {
+                        account,
+                        operation: Operation::Pins,
+                        board,
+                        bookmark: None,
+                    },
+                    false,
+                )
             }
             _ => return,
         };
@@ -668,16 +774,28 @@ impl Manager {
             assert!(storage::isolated_run() && request.account.starts_with("fixture-"));
             self.fixture_calls.lock().unwrap().push(request.clone());
             assert!(self.fixture_calls.lock().unwrap().len() <= 32);
-            let (reply, delay) = self.fixture_replies.lock().unwrap().pop_front().expect("Unscripted synthetic account request");
+            let (reply, delay) = self
+                .fixture_replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("Unscripted synthetic account request");
             self.runtime.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 let authorizing = matches!(&reply, FixtureReply::MissingAuthorization);
                 let result = match reply {
                     FixtureReply::Page(page) => Ok(page),
                     FixtureReply::Http(status) => Err(EngineError::Http(status)),
-                    FixtureReply::Wait(retry_after_secs) => Err(EngineError::RetryAfter { status: 429, retry_after_secs }),
-                    FixtureReply::MissingAuthorization => Err(EngineError::Invalid("synthetic secret must never be shown".into())),
-                    FixtureReply::Invalid => Err(EngineError::Parse(serde_json::from_str::<serde_json::Value>("[").unwrap_err())),
+                    FixtureReply::Wait(retry_after_secs) => Err(EngineError::RetryAfter {
+                        status: 429,
+                        retry_after_secs,
+                    }),
+                    FixtureReply::MissingAuthorization => Err(EngineError::Invalid(
+                        "synthetic secret must never be shown".into(),
+                    )),
+                    FixtureReply::Invalid => Err(EngineError::Parse(
+                        serde_json::from_str::<serde_json::Value>("[").unwrap_err(),
+                    )),
                 };
                 manager.finish_request(generation, request, result, authorizing);
             });
@@ -686,18 +804,36 @@ impl Manager {
         self.runtime.spawn(async move {
             let client = match PinterestClient::load(&request.account, &cancel).await {
                 Ok(client) => client,
-                Err(error) => { manager.finish_request(generation, request, Err(error), true); return; }
+                Err(error) => {
+                    manager.finish_request(generation, request, Err(error), true);
+                    return;
+                }
             };
             let result = match request.operation {
                 Operation::Boards => client.boards(request.bookmark.as_deref(), &cancel).await,
-                Operation::Pins => client.pins(if request.board.is_empty() { None } else { Some(request.board.as_str()) }, request.bookmark.as_deref(), &cancel).await,
+                Operation::Pins => {
+                    client
+                        .pins(
+                            if request.board.is_empty() {
+                                None
+                            } else {
+                                Some(request.board.as_str())
+                            },
+                            request.bookmark.as_deref(),
+                            &cancel,
+                        )
+                        .await
+                }
             };
             manager.finish_request(generation, request, result, false);
         });
     }
     pub fn queue_fixture(&self, reply: FixtureReply, delay_ms: u64) {
         assert!(std::env::args().any(|a| a == "--account-error-smoke") && storage::isolated_run());
-        self.fixture_replies.lock().unwrap().push_back((reply, delay_ms));
+        self.fixture_replies
+            .lock()
+            .unwrap()
+            .push_back((reply, delay_ms));
     }
     pub fn fixture_calls(&self) -> Vec<Request> {
         assert!(std::env::args().any(|a| a == "--account-error-smoke"));

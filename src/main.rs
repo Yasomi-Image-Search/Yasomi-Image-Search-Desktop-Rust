@@ -3,8 +3,8 @@
     windows_subsystem = "windows"
 )]
 
-mod account_view;
 mod account_requests;
+mod account_view;
 mod accounts;
 mod animation;
 mod app;
