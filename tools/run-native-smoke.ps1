@@ -1,6 +1,6 @@
 param(
     [string]$Executable = 'target/release/yasomi-desktop.exe',
-    [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke','keyboard-smoke','shutdown-smoke','offline-smoke','corrupt-store-smoke','future-store-smoke','ux-smoke')][string]$Mode = 'smoke-test',
+    [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke','keyboard-smoke','shutdown-smoke','offline-smoke','corrupt-store-smoke','future-store-smoke','ux-smoke','account-error-smoke')][string]$Mode = 'smoke-test',
     [ValidateSet('winit-software','winit-femtovg','platform-default')][string]$Renderer = 'winit-software',
     [string]$Snapshot,
     [string]$Metrics,

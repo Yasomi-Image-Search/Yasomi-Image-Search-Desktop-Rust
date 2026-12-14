@@ -4,6 +4,7 @@
 )]
 
 mod account_view;
+mod account_requests;
 mod accounts;
 mod animation;
 mod app;

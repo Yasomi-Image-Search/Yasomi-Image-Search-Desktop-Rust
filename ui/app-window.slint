@@ -33,6 +33,11 @@ export component AppWindow inherits Window {
     in property <[AccountCard]> account-cards;
     in-out property <int> account-local-page:0;
     in-out property <bool> account-local-more:false;
+    in-out property <bool> account-busy:false;
+    in-out property <bool> account-retry-enabled:false;
+    in-out property <int> account-retry-seconds:0;
+    in-out property <bool> account-has-next:false;
+    in-out property <string> account-request-status;
     in-out property <length> account-scroll-y:0px;
     callback account-turn(int);
     callback account-open(string,bool);
@@ -534,8 +539,8 @@ export component AppWindow inherits Window {
                 }
                 LineEdit {enabled:root.preferences-ready; text <=> root.auth-service; placeholder-text: "Trusted OAuth service: https://auth.your-domain.example"; }
                 HorizontalLayout {
-                    Action { label: "Connect Pinterest"; primary: true; activated => { root.save-settings();root.connect-account(); } }
-                    Action { label: "Cancel connection"; activated => { root.cancel-account(); } }
+                    Action { label: "Connect Pinterest"; primary: true; enabled:!root.account-busy; activated => { root.save-settings();root.connect-account(); } }
+                    Action { label: root.account-busy?"Cancel account operation":"Cancel connection"; activated => { root.cancel-account(); } }
                 }
                 HorizontalLayout {
                     ComboBox {enabled:root.preferences-ready; model: root.account-names; current-index <=> root.account-index; selected(value) => { root.switch-account(); } }
@@ -544,10 +549,13 @@ export component AppWindow inherits Window {
                 }
                 CheckBox {enabled:root.preferences-ready; text: "Confirm removing the selected account from this device"; checked <=> root.confirm-disconnect; }
                 HorizontalLayout {
-                    Action { label: "Accessible boards"; activated => { root.account-request("boards"); } }
-                    Action { label: "Saved Pins"; activated => { root.account-request("pins"); } }
-                    Action { label: "Next page"; activated => { root.account-request("next"); } }
+                    Action { label: "Accessible boards"; enabled:!root.account-busy && root.account-index>=0; activated => { root.account-request("boards"); } }
+                    Action { label: "Saved Pins"; enabled:!root.account-busy && root.account-index>=0; activated => { root.account-request("pins"); } }
+                    Action { label: "Next page"; enabled:!root.account-busy && root.account-has-next && root.account-retry-seconds==0; activated => { root.account-request("next"); } }
+                    Action {label:"Retry failed request";enabled:root.account-retry-enabled;activated=>{root.account-request("retry");}}
                 }
+                Text {text:root.account-request-status;color:Theme.focus;wrap:word-wrap;font-size:12px;}
+                if root.account-retry-seconds>0 : Text {text:"Retry available in "+root.account-retry-seconds+" seconds. Edited board text does not change the failed request.";color:Theme.muted;wrap:word-wrap;font-size:12px;}
                 LineEdit {enabled:root.preferences-ready; text <=> root.account-board; placeholder-text: "Optional board ID for Pins"; }
                 LineEdit {enabled:root.preferences-ready; text <=> root.account-filter; placeholder-text: "Filter loaded account content locally"; edited => { root.filter-account(); } }
                 Text { text: root.account-content; color: Theme.muted; wrap: word-wrap; font-size: 12px;max-height:58px;overflow:elide; }

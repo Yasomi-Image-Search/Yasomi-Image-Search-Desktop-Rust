@@ -6,9 +6,18 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use yasomi_engine::{
-    CancellationToken,
-    accounts::{AccountProfile, ConnectTransaction, PinterestClient},
+    CancellationToken, EngineError,
+    accounts::{AccountPage, AccountProfile, ConnectTransaction, PinterestClient},
 };
+use crate::account_requests::{Operation, Request};
+
+pub enum FixtureReply {
+    Page(AccountPage),
+    Http(u16),
+    Wait(u64),
+    Invalid,
+    MissingAuthorization,
+}
 
 pub struct Manager {
     ui: slint::Weak<AppWindow>,
@@ -28,13 +37,19 @@ pub struct Manager {
     view_cancel: Mutex<CancellationToken>,
     image_slots: Arc<tokio::sync::Semaphore>,
     labels_loaded: AtomicBool,
+    busy: AtomicBool,
+    retry: Mutex<crate::account_requests::Retry>,
+    fixture_replies: Mutex<std::collections::VecDeque<(FixtureReply, u64)>>,
+    fixture_calls: Mutex<Vec<Request>>,
+    profile_epoch: Arc<AtomicU64>,
+    profile_cancel: Mutex<CancellationToken>,
 }
 impl Manager {
     pub fn labels_ready(&self) -> bool {
         self.labels_loaded.load(Ordering::SeqCst)
     }
     pub fn seed_fixture(self: &Arc<Self>, boards: bool) {
-        assert!(std::env::args().any(|a| a == "--ux-smoke") && storage::isolated_run());
+        assert!(std::env::args().any(|a| matches!(a.as_str(), "--ux-smoke" | "--account-error-smoke")) && storage::isolated_run());
         let (generation, _) = self.begin();
         let profiles = ["A", "B"].map(|name| AccountProfile {
             id: format!("fixture-{name}"),
@@ -82,6 +97,12 @@ impl Manager {
             view_cancel: Mutex::new(CancellationToken::new()),
             image_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             labels_loaded: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
+            retry: Mutex::default(),
+            fixture_replies: Mutex::default(),
+            fixture_calls: Mutex::default(),
+            profile_epoch: Arc::default(),
+            profile_cancel: Mutex::new(CancellationToken::new()),
         });
         let m = manager.clone();
         ui.on_connect_account(move || {
@@ -214,6 +235,9 @@ impl Manager {
         *cancel = CancellationToken::new();
         *self.content.lock().unwrap() = vec![];
         *self.bookmark.lock().unwrap() = None;
+        self.busy.store(false, Ordering::SeqCst);
+        self.retry.lock().unwrap().clear();
+        self.invalidate_profile();
         self.view_cancel.lock().unwrap().cancel();
         *self.local_page.lock().unwrap() = 0;
         let generation = self.generation.clone();
@@ -224,8 +248,13 @@ impl Manager {
                 ui.set_account_avatar(slint::Image::default());
                 ui.set_account_scroll_y(0.);
                 ui.set_confirm_disconnect(false);
+                ui.set_account_busy(false);
+                ui.set_account_retry_enabled(false);
+                ui.set_account_retry_seconds(0);
+                ui.set_account_has_next(false);
+                ui.set_account_request_status("".into());
                 ui.set_account_profile(
-                    "No account selected. Private previews remain in memory only.".into(),
+                    "Private view cleared. Select or refresh the account to load its profile.".into(),
                 );
             }
         });
@@ -240,11 +269,115 @@ impl Manager {
             self.cancel.lock().unwrap().clone(),
         )
     }
+    fn invalidate_profile(&self) {
+        self.profile_epoch.fetch_add(1, Ordering::SeqCst);
+        let mut token = self.profile_cancel.lock().unwrap();
+        token.cancel();
+        *token = CancellationToken::new();
+    }
+    fn finish_activity(self: &Arc<Self>, generation: u64) {
+        let guard = self.cancel.lock().unwrap();
+        if !self.current(generation) { return; }
+        self.busy.store(false, Ordering::SeqCst);
+        drop(guard);
+        self.publish_request_state(generation, None);
+    }
+    pub fn tick(self: &Arc<Self>) {
+        self.publish_request_state(self.generation.load(Ordering::SeqCst), None);
+    }
+    fn publish_request_state(self: &Arc<Self>, expected: u64, message: Option<String>) {
+        let manager = self.clone();
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            if !manager.current(expected) { return; }
+            let account = manager.active.lock().unwrap().clone();
+            let retry = manager.retry.lock().unwrap();
+            let now = std::time::Instant::now();
+            let busy = manager.busy.load(Ordering::SeqCst);
+            ui.set_account_busy(busy);
+            ui.set_account_retry_enabled(!busy && retry.ready(&account, now).is_some());
+            ui.set_account_retry_seconds(retry.remaining(now).min(i32::MAX as u64) as i32);
+            ui.set_account_has_next(manager.bookmark.lock().unwrap().is_some());
+            if let Some(message) = message { ui.set_account_request_status(message.into()); }
+        });
+    }
+    fn begin_request(self: &Arc<Self>, request: &Request, preserve: bool) -> (u64, CancellationToken) {
+        let mut token = self.cancel.lock().unwrap();
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        token.cancel();
+        *token = CancellationToken::new();
+        self.view_cancel.lock().unwrap().cancel();
+        self.retry.lock().unwrap().clear();
+        self.busy.store(true, Ordering::SeqCst);
+        *self.operation.lock().unwrap() = request.operation.name().into();
+        *self.board.lock().unwrap() = request.board.clone();
+        if !preserve {
+            self.content.lock().unwrap().clear();
+            *self.bookmark.lock().unwrap() = None;
+            *self.local_page.lock().unwrap() = 0;
+            let current = self.generation.clone();
+            let _ = self.ui.upgrade_in_event_loop(move |ui| {
+                if current.load(Ordering::SeqCst) == generation {
+                    ui.set_account_cards(ModelRc::default());
+                    ui.set_account_scroll_y(0.);
+                }
+            });
+        }
+        self.publish_request_state(generation, Some(if preserve {
+            "Loading the committed account page; the last successful page remains available."
+        } else { "Loading account content…" }.into()));
+        (generation, token.clone())
+    }
+    fn finish_request(self: &Arc<Self>, generation: u64, request: Request, result: Result<AccountPage, EngineError>, authorizing: bool) {
+        let guard = self.cancel.lock().unwrap();
+        if !self.current(generation) || *self.active.lock().unwrap() != request.account { return; }
+        self.busy.store(false, Ordering::SeqCst);
+        let result = result.and_then(|page| {
+            if page.bookmark.as_ref().is_some_and(|s|s.len()>2048) {
+                Err(EngineError::Invalid("account pagination bookmark exceeds limit".into()))
+            } else { Ok(page) }
+        });
+        match result {
+            Ok(page) => {
+                *self.content.lock().unwrap() = page.items;
+                *self.bookmark.lock().unwrap() = page.bookmark;
+                *self.local_page.lock().unwrap() = 0;
+                self.retry.lock().unwrap().clear();
+                drop(guard);
+                let manager = self.clone();
+                let _ = self.ui.upgrade_in_event_loop(move |ui| {
+                    if manager.current(generation) { manager.render_for(generation, &ui.get_account_filter()); }
+                });
+                self.publish_request_state(generation, Some(String::new()));
+            }
+            Err(error) => {
+                let notice = crate::account_requests::failure(&error, authorizing);
+                self.retry.lock().unwrap().record(request, &notice, std::time::Instant::now());
+                if notice.reauthorize {
+                    self.content.lock().unwrap().clear();
+                    *self.bookmark.lock().unwrap() = None;
+                    self.view_cancel.lock().unwrap().cancel();
+                    self.invalidate_profile();
+                    let current = self.generation.clone();
+                    let _ = self.ui.upgrade_in_event_loop(move |ui| {
+                        if current.load(Ordering::SeqCst) == generation {
+                            ui.set_account_cards(ModelRc::default());
+                            ui.set_account_avatar(slint::Image::default());
+                            ui.set_account_profile("Reconnect the selected account to load its private profile and content.".into());
+                        }
+                    });
+                }
+                drop(guard);
+                self.publish_request_state(generation, Some(notice.message));
+            }
+        }
+    }
     fn show_profile(self: &Arc<Self>, generation: u64, profile: AccountProfile) {
-        let current = self.generation.clone();
+        if !self.current(generation) { return; }
+        let epoch = self.profile_epoch.load(Ordering::SeqCst);
+        let current = self.profile_epoch.clone();
         let name = profile.username;
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
-            if current.load(Ordering::SeqCst) == generation {
+            if current.load(Ordering::SeqCst) == epoch {
                 ui.set_account_profile(
                     format!("{name} · Pinterest · authorized read-only account view").into(),
                 );
@@ -252,23 +385,32 @@ impl Manager {
         });
         if let Some(url) = profile.avatar_url {
             let manager = self.clone();
-            let cancel = self.cancel.lock().unwrap().child_token();
+            let cancel = self.profile_cancel.lock().unwrap().child_token();
             self.runtime.spawn(async move {
                 if let Ok((width, height, pixels)) = crate::account_view::image(&url, &cancel).await
                 {
-                    let current = manager.generation.clone();
-                    let _ = manager.ui.upgrade_in_event_loop(move |ui| {
-                        if !cancel.is_cancelled() && current.load(Ordering::SeqCst) == generation {
-                            ui.set_account_avatar(slint::Image::from_rgba8(
-                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                                    &pixels, width, height,
-                                ),
-                            ));
-                        }
-                    });
+                    manager.publish_avatar(epoch, cancel, width, height, pixels);
                 }
             });
         }
+    }
+    fn publish_avatar(&self, epoch: u64, cancel: CancellationToken, width: u32, height: u32, pixels: Vec<u8>) {
+        let current = self.profile_epoch.clone();
+        let _ = self.ui.upgrade_in_event_loop(move |ui| {
+            if !cancel.is_cancelled() && current.load(Ordering::SeqCst) == epoch {
+                ui.set_account_avatar(slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels, width, height)));
+            }
+        });
+    }
+    pub fn delayed_avatar_fixture(self: &Arc<Self>, width: u32, delay_ms: u64) {
+        assert!(std::env::args().any(|a| a == "--account-error-smoke") && matches!(width, 1 | 2));
+        let epoch = self.profile_epoch.load(Ordering::SeqCst);
+        let cancel = self.profile_cancel.lock().unwrap().child_token();
+        let manager = self.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+            manager.publish_avatar(epoch, cancel, width, width, vec![139; (width * width * 4) as usize]);
+        });
     }
     fn current(&self, generation: u64) -> bool {
         self.generation.load(Ordering::SeqCst) == generation
@@ -279,6 +421,8 @@ impl Manager {
             return;
         }
         let (generation, cancel) = self.begin();
+        self.busy.store(true, Ordering::SeqCst);
+        self.publish_request_state(generation, None);
         let manager = self.clone();
         self.message("Starting authorized Pinterest sign-in in your system browser…");
         self.runtime.spawn(async move{
@@ -289,9 +433,9 @@ impl Manager {
                     if let Some(tokens)=transaction.poll(&cancel).await.map_err(|e|e.to_string())?{
                         let client=PinterestClient::new(tokens).map_err(|e|e.to_string())?;
                         let profile=client.profile(&cancel).await.map_err(|e|e.to_string())?;
-                        manager.show_profile(generation,profile.clone());
                         let saved=profile.clone();let service=transaction.service().to_owned();let commit=manager.clone();
                         tokio::task::spawn_blocking(move||commit.commit_connection(generation,client,saved,&service)).await.map_err(|_|"Credential worker stopped")??;
+                        manager.show_profile(generation,profile.clone());
                         manager.refresh_names();
                         return Ok::<_,String>(format!("Connected {}. Tokens are held by the operating-system credential vault.",profile.username));
                     }
@@ -299,7 +443,7 @@ impl Manager {
                 }
                 Err("Sign-in expired. Start a new connection.".into())
             }.await;
-            if manager.current(generation){manager.message_for(generation,result.unwrap_or_else(|e|format!("Pinterest connection unavailable: {e}")));}
+            if manager.current(generation){manager.message_for(generation,result.unwrap_or_else(|e|format!("Pinterest connection unavailable: {e}")));manager.finish_activity(generation);}
         });
     }
     fn commit_connection(
@@ -367,6 +511,8 @@ impl Manager {
             return;
         };
         let (generation, cancel) = self.begin();
+        self.busy.store(true, Ordering::SeqCst);
+        self.publish_request_state(generation, None);
         *self.active.lock().unwrap() = profile.id.clone();
         let manager = self.clone();
         self.runtime.spawn(async move {
@@ -387,6 +533,7 @@ impl Manager {
                     generation,
                     result.unwrap_or_else(|e| format!("Account needs reconnection: {e}")),
                 );
+                manager.finish_activity(generation);
             }
         });
     }
@@ -484,80 +631,77 @@ impl Manager {
             });
         }
     }
-    fn request(self: &Arc<Self>, mut operation: String, mut board: String) {
-        if !self.startup.is_ready() {
-            return;
-        }
+    fn request(self: &Arc<Self>, operation: String, board: String) {
+        if !self.startup.is_ready() || self.busy.load(Ordering::SeqCst) { return; }
         let account = self.active.lock().unwrap().clone();
-        if account.is_empty() {
-            self.message("Select a connected account first.");
+        if account.is_empty() { self.message("Select a connected account first."); return; }
+        let now = std::time::Instant::now();
+        if self.retry.lock().unwrap().remaining(now) > 0 { self.tick(); return; }
+        let (request, preserve) = match operation.as_str() {
+            "retry" => {
+                let retry = self.retry.lock().unwrap().ready(&account, now);
+                let Some(request) = retry else { self.tick(); return; };
+                (request, true)
+            }
+            "next" => {
+                let bookmark = self.bookmark.lock().unwrap().clone();
+                if bookmark.is_none() { self.message("This account response did not supply another page."); return; }
+                let operation = if self.operation.lock().unwrap().as_str() == "boards" { Operation::Boards } else { Operation::Pins };
+                (Request { account, operation, board: self.board.lock().unwrap().clone(), bookmark }, true)
+            }
+            "boards" => (Request { account, operation: Operation::Boards, board: String::new(), bookmark: None }, false),
+            "pins" => {
+                let board = board.trim().to_owned();
+                if !board.is_empty() && crate::account_view::id(&board).is_none() {
+                    self.publish_request_state(self.generation.load(Ordering::SeqCst), Some("Use a numeric Pinterest board ID, or leave it blank for saved Pins.".into())); return;
+                }
+                (Request { account, operation: Operation::Pins, board, bookmark: None }, false)
+            }
+            _ => return,
+        };
+        self.dispatch_request(request, preserve);
+    }
+    fn dispatch_request(self: &Arc<Self>, request: Request, preserve: bool) {
+        let (generation, cancel) = self.begin_request(&request, preserve);
+        let manager = self.clone();
+        if std::env::args().any(|a| a == "--account-error-smoke") {
+            assert!(storage::isolated_run() && request.account.starts_with("fixture-"));
+            self.fixture_calls.lock().unwrap().push(request.clone());
+            assert!(self.fixture_calls.lock().unwrap().len() <= 32);
+            let (reply, delay) = self.fixture_replies.lock().unwrap().pop_front().expect("Unscripted synthetic account request");
+            self.runtime.spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                let authorizing = matches!(&reply, FixtureReply::MissingAuthorization);
+                let result = match reply {
+                    FixtureReply::Page(page) => Ok(page),
+                    FixtureReply::Http(status) => Err(EngineError::Http(status)),
+                    FixtureReply::Wait(retry_after_secs) => Err(EngineError::RetryAfter { status: 429, retry_after_secs }),
+                    FixtureReply::MissingAuthorization => Err(EngineError::Invalid("synthetic secret must never be shown".into())),
+                    FixtureReply::Invalid => Err(EngineError::Parse(serde_json::from_str::<serde_json::Value>("[").unwrap_err())),
+                };
+                manager.finish_request(generation, request, result, authorizing);
+            });
             return;
         }
-        let next = operation == "next";
-        let bookmark = if next {
-            self.bookmark.lock().unwrap().clone()
-        } else {
-            None
-        };
-        if next {
-            board = self.board.lock().unwrap().clone();
-            operation = self.operation.lock().unwrap().clone();
-            if bookmark.is_none() {
-                self.message("This account response did not supply another page.");
-                return;
-            }
-        }
-        let (generation, cancel) = self.begin();
-        *self.operation.lock().unwrap() = operation.clone();
-        *self.board.lock().unwrap() = board.clone();
-        let manager = self.clone();
         self.runtime.spawn(async move {
-            let result = async {
-                let client = PinterestClient::load(&account, &cancel)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if let Some(profile) = manager
-                    .profiles
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .find(|p| p.id == account)
-                    .cloned()
-                {
-                    manager.show_profile(generation, profile);
-                }
-                let page = if operation == "boards" {
-                    client.boards(bookmark.as_deref(), &cancel).await
-                } else {
-                    client
-                        .pins(
-                            if board.trim().is_empty() {
-                                None
-                            } else {
-                                Some(board.trim())
-                            },
-                            bookmark.as_deref(),
-                            &cancel,
-                        )
-                        .await
-                }
-                .map_err(|e| e.to_string())?;
-                let _guard = manager.cancel.lock().unwrap();
-                if manager.current(generation) {
-                    *manager.bookmark.lock().unwrap() = page.bookmark;
-                    *manager.content.lock().unwrap() = page.items;
-                    drop(_guard);
-                    manager.render_for(generation, "");
-                }
-                Ok::<_, String>(())
-            }
-            .await;
-            if manager.current(generation)
-                && let Err(error) = result
-            {
-                manager.message_for(generation, format!("Pinterest request failed: {error}"));
-            }
+            let client = match PinterestClient::load(&request.account, &cancel).await {
+                Ok(client) => client,
+                Err(error) => { manager.finish_request(generation, request, Err(error), true); return; }
+            };
+            let result = match request.operation {
+                Operation::Boards => client.boards(request.bookmark.as_deref(), &cancel).await,
+                Operation::Pins => client.pins(if request.board.is_empty() { None } else { Some(request.board.as_str()) }, request.bookmark.as_deref(), &cancel).await,
+            };
+            manager.finish_request(generation, request, result, false);
         });
+    }
+    pub fn queue_fixture(&self, reply: FixtureReply, delay_ms: u64) {
+        assert!(std::env::args().any(|a| a == "--account-error-smoke") && storage::isolated_run());
+        self.fixture_replies.lock().unwrap().push_back((reply, delay_ms));
+    }
+    pub fn fixture_calls(&self) -> Vec<Request> {
+        assert!(std::env::args().any(|a| a == "--account-error-smoke"));
+        self.fixture_calls.lock().unwrap().clone()
     }
 }
 
@@ -601,6 +745,12 @@ mod tests {
             view_cancel: Mutex::new(CancellationToken::new()),
             image_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             labels_loaded: AtomicBool::new(true),
+            busy: AtomicBool::new(false),
+            retry: Mutex::default(),
+            fixture_replies: Mutex::default(),
+            fixture_calls: Mutex::default(),
+            profile_epoch: Arc::default(),
+            profile_cancel: Mutex::new(CancellationToken::new()),
         };
         let client = PinterestClient::new(yasomi_engine::accounts::TokenSet {
             access_token: "synthetic-test-token".into(),

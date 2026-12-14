@@ -174,6 +174,7 @@ pub fn isolated_run() -> bool {
             arg.as_str(),
             "--smoke-test"
                 | "--ux-smoke"
+                | "--account-error-smoke"
                 | "--live-smoke"
                 | "--presentation-smoke"
                 | "--ui-automation-smoke"
