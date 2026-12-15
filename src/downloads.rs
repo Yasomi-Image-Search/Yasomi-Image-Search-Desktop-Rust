@@ -383,7 +383,7 @@ async fn receive_response(
             received+=chunk.len() as u64;if received>100*1024*1024{return Err("Image exceeds 100 MiB limit".into());}
             if header.len()<64{header.extend_from_slice(&chunk[..chunk.len().min(64-header.len())]);}
             file.write_all(&chunk).await.map_err(|e|e.to_string())?;
-            if last.elapsed()>std::time::Duration::from_millis(100){progress(received,total);last=std::time::Instant::now();}
+            if received==chunk.len() as u64 || last.elapsed()>std::time::Duration::from_millis(100){progress(received,total);last=std::time::Instant::now();}
         }
         if total.is_some_and(|expected|expected!=received){return Err("Download length does not match the provider response".into());}
         let format=image::guess_format(&header).map_err(|_|"Download is not a recognized raster image")?;
@@ -509,13 +509,17 @@ mod tests {
                 let first_media = media.clone();
                 let first_preferences = preferences.clone();
                 let first_recorded = recorded.clone();
+                let accepted = Arc::new(AtomicUsize::new(0));
+                let first_accepted = accepted.clone();
                 let receiving = tokio::spawn(async move {
                     receive_response(
                         response,
                         &first_media,
                         &first_preferences,
                         &CancellationToken::new(),
-                        |_, _| {},
+                        move |received, _| {
+                            first_accepted.store(received as usize, Ordering::SeqCst);
+                        },
                         move |_| {
                             first_recorded.fetch_add(1, Ordering::SeqCst);
                             Ok(())
@@ -532,15 +536,19 @@ mod tests {
                             .is_some_and(|entries| {
                                 entries.filter_map(Result::ok).any(|entry| {
                                     entry.path().extension().is_some_and(|e| e == "part")
-                                        && entry.metadata().is_ok_and(|m| m.len() == 32)
                                 })
                             });
-                    if written {
+                    // Tokio may acknowledge a buffered file write before Windows
+                    // exposes its length through a second file handle. Observe
+                    // the completed write_all and owned part-file existence.
+                    if written && accepted.load(Ordering::SeqCst) == 32 {
                         break;
                     }
                     assert!(
                         started.elapsed() < std::time::Duration::from_secs(10),
-                        "first body chunk was never written to the owned part file"
+                        "first body chunk was not acknowledged: accepted={}, receive_finished={}",
+                        accepted.load(Ordering::SeqCst),
+                        receiving.is_finished()
                     );
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
