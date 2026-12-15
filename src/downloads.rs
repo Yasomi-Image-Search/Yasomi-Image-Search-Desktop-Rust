@@ -332,7 +332,8 @@ async fn stream_download(
     let source = media.source_url.clone();
     receive_response(response, media, p, cancel, progress, move |path| {
         storage::record_download(&path.to_string_lossy(), &source)
-    }).await
+    })
+    .await
 }
 // Transport admission stays above this private seam. Only tests can supply a
 // loopback response; production always uses the Engine's public HTTPS/DNS guard.
@@ -438,62 +439,147 @@ mod tests {
         use std::io::{Read, Write};
         use std::sync::atomic::{AtomicUsize, Ordering};
         let directory = temporary_directory("http-interruption");
-        let image = image::RgbaImage::from_fn(32,32,|x,y|image::Rgba([(x*7) as u8,(y*11) as u8,(x+y) as u8,255]));
+        let image = image::RgbaImage::from_fn(32, 32, |x, y| {
+            image::Rgba([(x * 7) as u8, (y * 11) as u8, (x + y) as u8, 255])
+        });
         let mut encoded = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(image).write_to(&mut encoded,image::ImageFormat::Png).unwrap();
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
         let payload = encoded.into_inner();
-        assert!(payload.len()>32);
+        assert!(payload.len() > 32);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let (cut_sender,cut_receiver) = std::sync::mpsc::channel();
+        let (cut_sender, cut_receiver) = std::sync::mpsc::channel();
         let served = payload.clone();
         let server = std::thread::spawn(move || {
             for attempt in 0..2 {
-                let (mut socket,_) = listener.accept().unwrap();
-                socket.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-                socket.set_write_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-                let mut request=Vec::new();
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                    .unwrap();
+                socket
+                    .set_write_timeout(Some(std::time::Duration::from_secs(10)))
+                    .unwrap();
+                let mut request = Vec::new();
                 while !request.ends_with(b"\r\n\r\n") {
-                    let mut byte=[0u8;1];assert_eq!(socket.read(&mut byte).unwrap(),1);request.extend_from_slice(&byte);assert!(request.len()<4096);
+                    let mut byte = [0u8; 1];
+                    assert_eq!(socket.read(&mut byte).unwrap(), 1);
+                    request.extend_from_slice(&byte);
+                    assert!(request.len() < 4096);
                 }
                 write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",served.len()).unwrap();
-                if attempt==0 {
-                    socket.write_all(&served[..32]).unwrap();socket.flush().unwrap();
-                    cut_receiver.recv_timeout(std::time::Duration::from_secs(15)).unwrap();
+                if attempt == 0 {
+                    socket.write_all(&served[..32]).unwrap();
+                    socket.flush().unwrap();
+                    cut_receiver
+                        .recv_timeout(std::time::Duration::from_secs(15))
+                        .unwrap();
                     // Closing a genuine TCP response before Content-Length is met
                     // causes the same reqwest body error as an interrupted server.
-                }else{socket.write_all(&served).unwrap();socket.flush().unwrap();}
+                } else {
+                    socket.write_all(&served).unwrap();
+                    socket.flush().unwrap();
+                }
             }
         });
-        let recorded=Arc::new(AtomicUsize::new(0));
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let client=reqwest::Client::builder().no_proxy().build().unwrap();
-            let url=format!("http://{address}/owned-image");
-            let media=Media{provider:"openverse".into(),id:"stream-fixture".into(),title:"Owned synthetic image".into(),source_url:"https://example.org/owned-image".into(),original_url:Some("https://example.org/owned.png".into()),download_allowed:true,license:Some("CC0-1.0".into()),..Default::default()};
-            let preferences=Preferences{download_directory:directory.to_string_lossy().to_string(),..Default::default()};
-            let response=client.get(&url).send().await.unwrap();
-            let first_media=media.clone();let first_preferences=preferences.clone();let first_recorded=recorded.clone();
-            let receiving=tokio::spawn(async move {
-                receive_response(response,&first_media,&first_preferences,&CancellationToken::new(),|_,_|{},move |_|{first_recorded.fetch_add(1,Ordering::SeqCst);Ok(())}).await
+        let recorded = Arc::new(AtomicUsize::new(0));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let client = reqwest::Client::builder().no_proxy().build().unwrap();
+                let url = format!("http://{address}/owned-image");
+                let media = Media {
+                    provider: "openverse".into(),
+                    id: "stream-fixture".into(),
+                    title: "Owned synthetic image".into(),
+                    source_url: "https://example.org/owned-image".into(),
+                    original_url: Some("https://example.org/owned.png".into()),
+                    download_allowed: true,
+                    license: Some("CC0-1.0".into()),
+                    ..Default::default()
+                };
+                let preferences = Preferences {
+                    download_directory: directory.to_string_lossy().to_string(),
+                    ..Default::default()
+                };
+                let response = client.get(&url).send().await.unwrap();
+                let first_media = media.clone();
+                let first_preferences = preferences.clone();
+                let first_recorded = recorded.clone();
+                let receiving = tokio::spawn(async move {
+                    receive_response(
+                        response,
+                        &first_media,
+                        &first_preferences,
+                        &CancellationToken::new(),
+                        |_, _| {},
+                        move |_| {
+                            first_recorded.fetch_add(1, Ordering::SeqCst);
+                            Ok(())
+                        },
+                    )
+                    .await
+                });
+                let provider_directory = directory.join("openverse");
+                let started = std::time::Instant::now();
+                loop {
+                    let written =
+                        std::fs::read_dir(&provider_directory)
+                            .ok()
+                            .is_some_and(|entries| {
+                                entries.filter_map(Result::ok).any(|entry| {
+                                    entry.path().extension().is_some_and(|e| e == "part")
+                                        && entry.metadata().is_ok_and(|m| m.len() == 32)
+                                })
+                            });
+                    if written {
+                        break;
+                    }
+                    assert!(
+                        started.elapsed() < std::time::Duration::from_secs(10),
+                        "first body chunk was never written to the owned part file"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                assert_eq!(recorded.load(Ordering::SeqCst), 0);
+                cut_sender.send(()).unwrap();
+                assert!(
+                    tokio::time::timeout(std::time::Duration::from_secs(10), receiving)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .is_err()
+                );
+                assert_eq!(
+                    std::fs::read_dir(&provider_directory).unwrap().count(),
+                    0,
+                    "interrupted body left a part or completed destination"
+                );
+                assert_eq!(recorded.load(Ordering::SeqCst), 0);
+                let response = client.get(&url).send().await.unwrap();
+                let success_recorded = recorded.clone();
+                let receipt = receive_response(
+                    response,
+                    &media,
+                    &preferences,
+                    &CancellationToken::new(),
+                    |_, _| {},
+                    move |path| {
+                        assert!(path.exists());
+                        success_recorded.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                )
+                .await
+                .unwrap();
+                assert!(receipt.history_warning.is_none());
+                assert_eq!(std::fs::read(&receipt.path).unwrap(), payload);
+                assert_eq!(recorded.load(Ordering::SeqCst), 1);
+                assert_eq!(std::fs::read_dir(&provider_directory).unwrap().count(), 1);
             });
-            let provider_directory=directory.join("openverse");
-            let started=std::time::Instant::now();
-            loop {
-                let written=std::fs::read_dir(&provider_directory).ok().is_some_and(|entries|entries.filter_map(Result::ok).any(|entry|entry.path().extension().is_some_and(|e|e=="part") && entry.metadata().is_ok_and(|m|m.len()==32)));
-                if written {break;}
-                assert!(started.elapsed()<std::time::Duration::from_secs(10),"first body chunk was never written to the owned part file");
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-            assert_eq!(recorded.load(Ordering::SeqCst),0);
-            cut_sender.send(()).unwrap();
-            assert!(tokio::time::timeout(std::time::Duration::from_secs(10),receiving).await.unwrap().unwrap().is_err());
-            assert_eq!(std::fs::read_dir(&provider_directory).unwrap().count(),0,"interrupted body left a part or completed destination");
-            assert_eq!(recorded.load(Ordering::SeqCst),0);
-            let response=client.get(&url).send().await.unwrap();let success_recorded=recorded.clone();
-            let receipt=receive_response(response,&media,&preferences,&CancellationToken::new(),|_,_|{},move |path|{assert!(path.exists());success_recorded.fetch_add(1,Ordering::SeqCst);Ok(())}).await.unwrap();
-            assert!(receipt.history_warning.is_none());assert_eq!(std::fs::read(&receipt.path).unwrap(),payload);
-            assert_eq!(recorded.load(Ordering::SeqCst),1);assert_eq!(std::fs::read_dir(&provider_directory).unwrap().count(),1);
-        });
         server.join().unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
