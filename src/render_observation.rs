@@ -37,7 +37,9 @@ impl Observation {
                 slint::RenderingState::BeforeRendering => {
                     if let Some(previous) = trace.previous {
                         if trace.before_callback_intervals_ms.len() < MAX_SAMPLES {
-                            trace.before_callback_intervals_ms.push(now.duration_since(previous).as_secs_f64()*1000.);
+                            trace
+                                .before_callback_intervals_ms
+                                .push(now.duration_since(previous).as_secs_f64() * 1000.);
                         }
                     }
                     trace.previous = Some(now);
@@ -47,7 +49,9 @@ impl Observation {
                     trace.completed_callbacks += 1;
                     if let Some(before) = trace.before.take() {
                         if trace.render_callback_spans_ms.len() < MAX_SAMPLES {
-                            trace.render_callback_spans_ms.push(now.duration_since(before).as_secs_f64()*1000.);
+                            trace
+                                .render_callback_spans_ms
+                                .push(now.duration_since(before).as_secs_f64() * 1000.);
                         }
                     }
                 }
@@ -58,11 +62,16 @@ impl Observation {
             Ok(()) => "registered".into(),
             Err(error) => format!("unavailable: {error:?}"),
         };
-        Some(Self {path: path.into(), trace})
+        Some(Self {
+            path: path.into(),
+            trace,
+        })
     }
 
     pub fn save(self) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(parent) = self.path.parent() { std::fs::create_dir_all(parent)?; }
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         let report = serde_json::json!({
             "schema_version": 1,
             "workload_id": "yasomi-native-synthetic-scroll-v1",
