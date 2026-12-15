@@ -6897,6 +6897,7 @@ dependencies = [
  "directories",
  "image",
  "open",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",

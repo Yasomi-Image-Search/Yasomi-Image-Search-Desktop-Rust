@@ -549,8 +549,8 @@ export component AppWindow inherits Window {
                 }
                 CheckBox {enabled:root.preferences-ready; text: "Confirm removing the selected account from this device"; checked <=> root.confirm-disconnect; }
                 HorizontalLayout {
-                    Action { label: "Accessible boards"; enabled:!root.account-busy && root.account-index>=0; activated => { root.account-request("boards"); } }
-                    Action { label: "Saved Pins"; enabled:!root.account-busy && root.account-index>=0; activated => { root.account-request("pins"); } }
+                    Action { label: "Accessible boards"; enabled:!root.account-busy && root.account-index>=0 && root.account-retry-seconds==0; activated => { root.account-request("boards"); } }
+                    Action { label: "Saved Pins"; enabled:!root.account-busy && root.account-index>=0 && root.account-retry-seconds==0; activated => { root.account-request("pins"); } }
                     Action { label: "Next page"; enabled:!root.account-busy && root.account-has-next && root.account-retry-seconds==0; activated => { root.account-request("next"); } }
                     Action {label:"Retry failed request";enabled:root.account-retry-enabled;activated=>{root.account-request("retry");}}
                 }

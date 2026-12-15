@@ -1,0 +1,9 @@
+# Interrupted body recovery
+
+Production transfer admission still uses the shared Engine's public HTTPS/DNS/redirect checks. A private receive-response function separates the admitted HTTP body from filesystem publication/history recording. It retains the existing cancellation, 100 MiB bound, raster-signature/length checks, synchronized temporary file, atomic no-overwrite publication and saved-receipt/history-warning behavior.
+
+`downloads::tests::interrupted_http_body_leaves_no_receipt_and_fresh_retry_commits_once` starts a real TCP server bound only to `127.0.0.1:0` inside the test. It sends HTTP headers and 32 image bytes, waits until the application's actual part file contains those bytes, then closes the connection short of Content-Length. The test requires an actual body-read failure, no remaining part/completed file and zero receipt callbacks. A fresh request then receives the complete owned PNG and must produce exactly one file/receipt with identical bytes. All files are under a newly created test-owned temporary directory; the injected history callback never touches the normal user database. No loopback transport or URL-validation override is available in the released application.
+
+The named receive core is also the production transfer path. This test proves interrupted HTTP/file-layer recovery, not an actual live provider outage or an automated click on the Retry button. Existing live GUI workflows and queue identity/cancellation/history tests remain separate evidence.
+
+The direct reqwest dependency names the exact existing transitive `0.12.28` response type. The lock change adds only the root dependency edge; no package version, checksum or feature was updated. Hosted `--locked` build/test/audit/controller qualification for this branch remains pending until its Actions run passes. No local execution was performed.
