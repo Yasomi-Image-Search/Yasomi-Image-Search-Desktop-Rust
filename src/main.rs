@@ -24,6 +24,7 @@ mod presentation;
 mod preview_animation;
 mod preview_jobs;
 mod public_media;
+mod render_observation;
 mod startup;
 mod storage;
 mod updates;

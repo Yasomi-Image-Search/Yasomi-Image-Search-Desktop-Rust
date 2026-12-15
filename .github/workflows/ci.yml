@@ -17,6 +17,10 @@ on:
         description: Measure a real Openverse Windows workflow (makes public API requests)
         type: boolean
         default: false
+      extended_scroll:
+        description: Sample five-minute synthetic actual scrolling and renderer callbacks
+        type: boolean
+        default: false
 concurrency:
   group: native-${{ github.workflow }}-${{ github.ref }}${{ inputs.refresh_json_lock && '-lock-refresh' || '' }}
   cancel-in-progress: true
@@ -299,6 +303,18 @@ jobs:
         if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.benchmark
         working-directory: desktop
         run: ./tools/benchmark.ps1 -Output docs/benchmarks/ci-windows-software.json
+      - name: Opt-in sampled actual scrolling (Windows software)
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.extended_scroll
+        working-directory: desktop
+        run: ./tools/sample-scroll.ps1
+      - name: Opt-in sampled actual scrolling (Linux software)
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.extended_scroll
+        working-directory: desktop
+        run: timeout 380s xvfb-run -a python3 tools/sample-scroll.py
+      - name: Opt-in renderer callback scrolling observations (Linux Mesa)
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.extended_scroll
+        working-directory: desktop
+        run: timeout 60s xvfb-run -a env SLINT_BACKEND=winit-femtovg LIBGL_ALWAYS_SOFTWARE=1 ./target/release/yasomi-desktop --browsing-smoke --no-system-fonts --snapshot docs/screenshots/ci-browsing-mesa.png --render-observation docs/benchmarks/ci-scroll-linux-mesa.render.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:

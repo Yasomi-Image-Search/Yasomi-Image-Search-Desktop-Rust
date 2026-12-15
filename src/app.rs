@@ -1203,6 +1203,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let storage_fixture = prepare_storage_fixture()?;
     crate::fonts::initialize()?;
     let ui = AppWindow::new()?;
+    let render_observation = crate::render_observation::Observation::attach(ui.window());
     let providers: Vec<Provider> = serde_json::from_str(&yasomi_engine::api::providers_json())?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -1354,6 +1355,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ctx.pending_thumbnails.lock().unwrap().clear();
         if let Some(ui) = ctx.ui.upgrade() {
             ui.set_page(page);
+            ui.set_grid_scroll_y(0.);
             ui.set_show_search_options(false);
             ui.set_show_metadata_filters(false);
             ui.set_show_source_pages(false);
@@ -2851,9 +2853,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let started = std::time::Instant::now();
         let phase = std::cell::Cell::new(0u8);
         let scrolls = std::cell::Cell::new(0u32);
+        let extended = std::env::args().any(|a| a == "--extended-browsing");
         browsing_timer.start(slint::TimerMode::Repeated,Duration::from_millis(100),move || {
             let Some(ui)=ctx.ui.upgrade() else {return;};
-            assert!(started.elapsed()<Duration::from_secs(30),"Browsing fixture phase {}: {}",phase.get(),ui.get_status());
+            assert!(started.elapsed()<Duration::from_secs(if extended {360} else {30}),"Browsing fixture phase {}: {}",phase.get(),ui.get_status());
             if !ctx.startup.is_ready() {return;}
             if phase.get()==0 {
                 ui.invoke_navigate(1);
@@ -2903,15 +2906,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ui.invoke_load_more();
                 phase.set(5);
             } else if phase.get()==5 && !ui.get_busy() && ctx.browser.lock().unwrap().windows.values().all(|w|w.page==2) {
-                ui.window().set_size(slint::LogicalSize::new(900.,720.));
-                ui.set_grid_top((scrolls.get()%12) as f32 * 250.);
+                if scrolls.get()==0 { ui.window().set_size(slint::LogicalSize::new(900.,720.)); }
+                ui.set_grid_scroll_y(-((scrolls.get()%12) as f32 * 250.));
+                assert_eq!(ui.get_grid_top(), -ui.get_grid_scroll_y());
                 scrolls.set(scrolls.get()+1);
                 assert!(ui.get_media_cards().row_count()<60,"Viewport instantiated too many cards");
                 assert!(ctx.pending_thumbnails.lock().unwrap().active_count()<60,"Preview request working set escaped the viewport bound");
                 assert!(ctx.thumbnails.lock().unwrap().len()<=64,"Decoded thumbnail cache escaped its item bound");
-                if scrolls.get()>=120 {
+                if scrolls.get()>=if extended {3000} else {120} {
                     assert!(ctx.pending_thumbnails.lock().unwrap().cancelled>0,"Scrolling did not cancel obsolete previews");
-                    ui.set_grid_top(0.);
+                    ui.set_grid_scroll_y(0.);
                     ui.set_show_source_pages(false);
                     ui.set_status("Synthetic paging proof: late source retained; retry preserved peers; previous/next pages use committed criteria.".into());
                     phase.set(6);
@@ -3745,7 +3749,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     9 => {
                         assert_eq!(animation_advanced, frozen.get());
-                        ui.set_grid_top(1000.);
+                        ui.set_grid_scroll_y(-1000.);
                         phase.set(10);
                     }
                     10 if animations_empty => {
@@ -3845,6 +3849,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     ui.run()?;
+    if let Some(observation) = render_observation {
+        observation.save()?;
+    }
     drop(navigation_timer);
     drop(presentation_timer);
     drop(live_timer);
