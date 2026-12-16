@@ -35,24 +35,24 @@ impl Observation {
             trace.graphics_api = format!("{api:?}");
             match state {
                 slint::RenderingState::BeforeRendering => {
-                    if let Some(previous) = trace.previous {
-                        if trace.before_callback_intervals_ms.len() < MAX_SAMPLES {
-                            trace
-                                .before_callback_intervals_ms
-                                .push(now.duration_since(previous).as_secs_f64() * 1000.);
-                        }
+                    if let Some(previous) = trace.previous
+                        && trace.before_callback_intervals_ms.len() < MAX_SAMPLES
+                    {
+                        trace
+                            .before_callback_intervals_ms
+                            .push(now.duration_since(previous).as_secs_f64() * 1000.);
                     }
                     trace.previous = Some(now);
                     trace.before = Some(now);
                 }
                 slint::RenderingState::AfterRendering => {
                     trace.completed_callbacks += 1;
-                    if let Some(before) = trace.before.take() {
-                        if trace.render_callback_spans_ms.len() < MAX_SAMPLES {
-                            trace
-                                .render_callback_spans_ms
-                                .push(now.duration_since(before).as_secs_f64() * 1000.);
-                        }
+                    if let Some(before) = trace.before.take()
+                        && trace.render_callback_spans_ms.len() < MAX_SAMPLES
+                    {
+                        trace
+                            .render_callback_spans_ms
+                            .push(now.duration_since(before).as_secs_f64() * 1000.);
                     }
                 }
                 _ => {}
