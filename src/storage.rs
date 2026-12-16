@@ -77,7 +77,9 @@ impl Preferences {
         if !self.last_provider.is_empty()
             && (!self.remember_provider || !registered.iter().any(|p| p.id == self.last_provider))
         {
-            return Err("The recent source must be a registered provider with remembrance enabled".into());
+            return Err(
+                "The recent source must be a registered provider with remembrance enabled".into(),
+            );
         }
         for ids in [
             &self.pinned,

@@ -1404,7 +1404,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_select_provider(move |id| {
-        if !ctx.require_preferences() {return;}
+        if !ctx.require_preferences() {
+            return;
+        }
         ctx.result_filter.lock().unwrap().clear();
         if let Some(provider) = ctx.providers.iter().find(|p| p.id == id.as_str()) {
             *ctx.selected.lock().unwrap() = provider.id.clone();
@@ -1420,10 +1422,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_page(7);
                 ui.set_grid_scroll_y(0.);
                 let mut preferences = ctx.preferences.lock().unwrap();
-                let remember = preferences.remember_provider && !preferences.private && !ui.get_private_mode();
-                if remember {preferences.last_provider = provider.id.clone();}
+                let remember =
+                    preferences.remember_provider && !preferences.private && !ui.get_private_mode();
+                if remember {
+                    preferences.last_provider = provider.id.clone();
+                }
                 drop(preferences);
-                if remember {ctx.persist_preferences();}
+                if remember {
+                    ctx.persist_preferences();
+                }
                 ui.set_result_provider_filter("".into());
                 ui.set_search_enabled(provider.search);
                 ui.set_heading(provider.name.clone().into());
@@ -1763,7 +1770,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 || preferences.media_cache_ttl != ui.get_media_cache_ttl();
             preferences.private = ui.get_private_mode();
             preferences.remember_provider = ui.get_remember_provider();
-            if !preferences.remember_provider {preferences.last_provider.clear();}
+            if !preferences.remember_provider {
+                preferences.last_provider.clear();
+            }
             preferences.performance = ui.get_performance_mode();
             preferences.reduced_motion = ui.get_reduced_motion();
             preferences.light = ui.get_light_theme();
@@ -2864,60 +2873,87 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let ctx = context.clone();
         let started = std::time::Instant::now();
         let phase = std::cell::Cell::new(0u8);
-        resume_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
-            let Some(ui) = ctx.ui.upgrade() else {return;};
-            assert!(started.elapsed()<Duration::from_secs(20), "Recent source fixture phase {}", phase.get());
-            if !ctx.startup.is_ready() {return;}
-            match phase.get() {
-                0 => {
-                    assert_eq!(ui.get_page(),0);
-                    assert!(!ui.get_remember_provider());
-                    ui.set_remember_provider(true);ui.invoke_save_settings();
-                    ui.set_preference_save_status("".into());
-                    ui.invoke_select_provider("openverse".into());
-                    phase.set(1);
+        resume_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let Some(ui) = ctx.ui.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "Recent source fixture phase {}",
+                    phase.get()
+                );
+                if !ctx.startup.is_ready() {
+                    return;
                 }
-                1 if ui.get_preference_save_status()=="Preferences saved." => {
-                    ui.invoke_navigate(0);
-                    ctx.hydrate_preferences();
-                    phase.set(2);
+                match phase.get() {
+                    0 => {
+                        assert_eq!(ui.get_page(), 0);
+                        assert!(!ui.get_remember_provider());
+                        ui.set_remember_provider(true);
+                        ui.invoke_save_settings();
+                        ui.set_preference_save_status("".into());
+                        ui.invoke_select_provider("openverse".into());
+                        phase.set(1);
+                    }
+                    1 if ui.get_preference_save_status() == "Preferences saved." => {
+                        ui.invoke_navigate(0);
+                        ctx.hydrate_preferences();
+                        phase.set(2);
+                    }
+                    2 if ui.get_recent_provider_id() == "openverse" => {
+                        assert_eq!(
+                            ui.get_page(),
+                            0,
+                            "Saved source changed the Home startup route"
+                        );
+                        let worker = ctx.clone();
+                        phase.set(3);
+                        ctx.runtime.spawn_blocking(move || {
+                            let original = storage::preferences().unwrap();
+                            assert_eq!(original.last_provider, "openverse");
+                            let backup = storage::export_backup().unwrap();
+                            storage::save_preferences(&storage::Preferences::default()).unwrap();
+                            let restored = storage::restore_backup(&backup).unwrap();
+                            assert!(restored.remember_provider);
+                            assert_eq!(restored.last_provider, "openverse");
+                            let _ = worker.ui.upgrade_in_event_loop(|ui| {
+                                ui.set_status("Recent source backup restored".into())
+                            });
+                        });
+                    }
+                    3 if ui.get_status() == "Recent source backup restored" => {
+                        ui.invoke_select_provider(ui.get_recent_provider_id());
+                        assert_eq!(ui.get_page(), 7);
+                        assert_eq!(ui.get_selected_provider_id(), "openverse");
+                        ui.set_private_mode(true);
+                        ui.invoke_save_settings();
+                        ui.invoke_select_provider("nasa".into());
+                        assert_eq!(ctx.preferences.lock().unwrap().last_provider, "openverse");
+                        ui.invoke_navigate(0);
+                        assert!(ctx.current_query.lock().unwrap().is_empty());
+                        ui.set_private_mode(false);
+                        if let Some(path) = snapshot_argument() {
+                            save_snapshot(&ui, &path).unwrap();
+                        }
+                        ui.set_remember_provider(false);
+                        ui.invoke_save_settings();
+                        assert!(ctx.preferences.lock().unwrap().last_provider.is_empty());
+                        assert_eq!(ui.get_page(), 0);
+                        phase.set(4);
+                    }
+                    4 if ui.get_recent_provider_id().is_empty()
+                        && ui.get_preference_save_status() == "Preferences saved." =>
+                    {
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
+                    _ => {}
                 }
-                2 if ui.get_recent_provider_id()=="openverse" => {
-                    assert_eq!(ui.get_page(),0,"Saved source changed the Home startup route");
-                    let worker=ctx.clone();phase.set(3);
-                    ctx.runtime.spawn_blocking(move || {
-                        let original=storage::preferences().unwrap();
-                        assert_eq!(original.last_provider,"openverse");
-                        let backup=storage::export_backup().unwrap();
-                        storage::save_preferences(&storage::Preferences::default()).unwrap();
-                        let restored=storage::restore_backup(&backup).unwrap();
-                        assert!(restored.remember_provider);
-                        assert_eq!(restored.last_provider,"openverse");
-                        let _=worker.ui.upgrade_in_event_loop(|ui|ui.set_status("Recent source backup restored".into()));
-                    });
-                }
-                3 if ui.get_status()=="Recent source backup restored" => {
-                    ui.invoke_select_provider(ui.get_recent_provider_id());
-                    assert_eq!(ui.get_page(),7);
-                    assert_eq!(ui.get_selected_provider_id(),"openverse");
-                    ui.set_private_mode(true);ui.invoke_save_settings();
-                    ui.invoke_select_provider("nasa".into());
-                    assert_eq!(ctx.preferences.lock().unwrap().last_provider,"openverse");
-                    ui.invoke_navigate(0);
-                    assert!(ctx.current_query.lock().unwrap().is_empty());
-                    ui.set_private_mode(false);
-                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).unwrap();}
-                    ui.set_remember_provider(false);ui.invoke_save_settings();
-                    assert!(ctx.preferences.lock().unwrap().last_provider.is_empty());
-                    assert_eq!(ui.get_page(),0);
-                    phase.set(4);
-                }
-                4 if ui.get_recent_provider_id().is_empty() && ui.get_preference_save_status()=="Preferences saved." => {
-                    let _=ui.hide();let _=slint::quit_event_loop();
-                }
-                _=>{}
-            }
-        });
+            },
+        );
     }
     if std::env::args().any(|a| a == "--browsing-smoke") {
         let ctx = context.clone();
@@ -4124,7 +4160,8 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
 
 fn apply_recent_provider(ui: &AppWindow, preferences: &storage::Preferences) {
     let provider = yasomi_engine::providers::registry().into_iter().find(|p| {
-        preferences.remember_provider && p.id == preferences.last_provider
+        preferences.remember_provider
+            && p.id == preferences.last_provider
             && !preferences.hidden.iter().any(|id| id == p.id)
     });
     ui.set_recent_provider_id(provider.as_ref().map_or("", |p| p.id).into());
