@@ -61,6 +61,9 @@ export component AppWindow inherits Window {
     callback open-data-directory;
     in-out property <bool> busy: false;
     in-out property <bool> private-mode: false;
+    in-out property <bool> remember-provider: false;
+    in-out property <string> recent-provider-id;
+    in-out property <string> recent-provider-name;
     in-out property <bool> performance-mode: false;
     in-out property <bool> safe-only: true;
     in-out property <bool> search-enabled: true;
@@ -339,6 +342,11 @@ export component AppWindow inherits Window {
                 ComboBox {enabled:root.preferences-ready; model: ["All sources", "Inspiration", "Illustrations", "GIFs", "Community", "Wallpapers", "Photography", "Open media"]; current-value <=> root.category; selected(value) => { root.filter-providers(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Show hidden sources"; checked <=> root.show-hidden; toggled => { root.filter-providers(); } }
             }
+            if page == 0 && root.remember-provider && !root.private-mode && root.recent-provider-id!="" : Action {
+                label: "Continue with " + root.recent-provider-name;
+                enabled: root.preferences-ready;
+                activated => {root.select-provider(root.recent-provider-id);}
+            }
             if page == 0 : ScrollView {
                 VerticalLayout {
                     spacing: 12px;
@@ -587,6 +595,7 @@ export component AppWindow inherits Window {
             if page == 6 : ScrollView { VerticalLayout {
                 spacing: 16px;
                 CheckBox {enabled:root.preferences-ready; text: "Private browsing · do not retain new search history"; checked <=> root.private-mode; toggled => { root.save-settings(); } }
+                CheckBox {enabled:root.preferences-ready; text: "Remember my last source · offer Continue on Home (outside private browsing)"; checked <=> root.remember-provider; toggled => { root.save-settings(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Performance Mode · opaque panels and reduced motion"; checked <=> root.performance-mode; toggled => { root.save-settings(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Reduced motion"; checked <=> root.reduced-motion; toggled => { root.save-settings(); } }
                 Text {text:root.system-motion-status;color:Theme.muted;wrap:word-wrap;font-size:12px;}

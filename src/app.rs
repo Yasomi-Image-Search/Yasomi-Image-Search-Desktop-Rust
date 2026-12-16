@@ -324,6 +324,7 @@ impl Context {
     fn provider_cards_now(&self, ui: &AppWindow) {
         let context = self;
         let p = context.preferences.lock().unwrap().clone();
+        apply_recent_provider(ui, &p);
         ui.set_enabled_provider_count(
             context
                 .providers
@@ -1403,6 +1404,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_select_provider(move |id| {
+        if !ctx.require_preferences() {return;}
         ctx.result_filter.lock().unwrap().clear();
         if let Some(provider) = ctx.providers.iter().find(|p| p.id == id.as_str()) {
             *ctx.selected.lock().unwrap() = provider.id.clone();
@@ -1416,6 +1418,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ctx.media.lock().unwrap().clear();
             if let Some(ui) = ctx.ui.upgrade() {
                 ui.set_page(7);
+                ui.set_grid_scroll_y(0.);
+                let mut preferences = ctx.preferences.lock().unwrap();
+                let remember = preferences.remember_provider && !preferences.private && !ui.get_private_mode();
+                if remember {preferences.last_provider = provider.id.clone();}
+                drop(preferences);
+                if remember {ctx.persist_preferences();}
                 ui.set_result_provider_filter("".into());
                 ui.set_search_enabled(provider.search);
                 ui.set_heading(provider.name.clone().into());
@@ -1754,6 +1762,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let cache_changed = preferences.media_cache_mb != ui.get_media_cache_mb()
                 || preferences.media_cache_ttl != ui.get_media_cache_ttl();
             preferences.private = ui.get_private_mode();
+            preferences.remember_provider = ui.get_remember_provider();
+            if !preferences.remember_provider {preferences.last_provider.clear();}
             preferences.performance = ui.get_performance_mode();
             preferences.reduced_motion = ui.get_reduced_motion();
             preferences.light = ui.get_light_theme();
@@ -1794,6 +1804,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             *ctx.preferences.lock().unwrap() = preferences;
             ctx.persist_preferences();
+            ctx.provider_cards();
         }
     });
     let ctx = context.clone();
@@ -2295,6 +2306,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let live_timer = slint::Timer::default();
     let presentation_timer = slint::Timer::default();
     let browsing_timer = slint::Timer::default();
+    let resume_timer = slint::Timer::default();
     let library_timer = slint::Timer::default();
     let keyboard_timer = slint::Timer::default();
     if let Some(original) = storage_fixture {
@@ -2842,6 +2854,65 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let key=ctx.media.lock().unwrap()[0].key();ui.invoke_remove_collection_item(key.into());phase.set(22);
                 }
                 22 if ctx.media.lock().unwrap().is_empty() && ui.get_status().contains("saved")=>{
+                    let _=ui.hide();let _=slint::quit_event_loop();
+                }
+                _=>{}
+            }
+        });
+    }
+    if std::env::args().any(|a| a == "--resume-provider-smoke") {
+        let ctx = context.clone();
+        let started = std::time::Instant::now();
+        let phase = std::cell::Cell::new(0u8);
+        resume_timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
+            let Some(ui) = ctx.ui.upgrade() else {return;};
+            assert!(started.elapsed()<Duration::from_secs(20), "Recent source fixture phase {}", phase.get());
+            if !ctx.startup.is_ready() {return;}
+            match phase.get() {
+                0 => {
+                    assert_eq!(ui.get_page(),0);
+                    assert!(!ui.get_remember_provider());
+                    ui.set_remember_provider(true);ui.invoke_save_settings();
+                    ui.set_preference_save_status("".into());
+                    ui.invoke_select_provider("openverse".into());
+                    phase.set(1);
+                }
+                1 if ui.get_preference_save_status()=="Preferences saved." => {
+                    ui.invoke_navigate(0);
+                    ctx.hydrate_preferences();
+                    phase.set(2);
+                }
+                2 if ui.get_recent_provider_id()=="openverse" => {
+                    assert_eq!(ui.get_page(),0,"Saved source changed the Home startup route");
+                    let worker=ctx.clone();phase.set(3);
+                    ctx.runtime.spawn_blocking(move || {
+                        let original=storage::preferences().unwrap();
+                        assert_eq!(original.last_provider,"openverse");
+                        let backup=storage::export_backup().unwrap();
+                        storage::save_preferences(&storage::Preferences::default()).unwrap();
+                        let restored=storage::restore_backup(&backup).unwrap();
+                        assert!(restored.remember_provider);
+                        assert_eq!(restored.last_provider,"openverse");
+                        let _=worker.ui.upgrade_in_event_loop(|ui|ui.set_status("Recent source backup restored".into()));
+                    });
+                }
+                3 if ui.get_status()=="Recent source backup restored" => {
+                    ui.invoke_select_provider(ui.get_recent_provider_id());
+                    assert_eq!(ui.get_page(),7);
+                    assert_eq!(ui.get_selected_provider_id(),"openverse");
+                    ui.set_private_mode(true);ui.invoke_save_settings();
+                    ui.invoke_select_provider("nasa".into());
+                    assert_eq!(ctx.preferences.lock().unwrap().last_provider,"openverse");
+                    ui.invoke_navigate(0);
+                    assert!(ctx.current_query.lock().unwrap().is_empty());
+                    ui.set_private_mode(false);
+                    if let Some(path)=snapshot_argument() {save_snapshot(&ui,&path).unwrap();}
+                    ui.set_remember_provider(false);ui.invoke_save_settings();
+                    assert!(ctx.preferences.lock().unwrap().last_provider.is_empty());
+                    assert_eq!(ui.get_page(),0);
+                    phase.set(4);
+                }
+                4 if ui.get_recent_provider_id().is_empty() && ui.get_preference_save_status()=="Preferences saved." => {
                     let _=ui.hide();let _=slint::quit_event_loop();
                 }
                 _=>{}
@@ -3856,6 +3927,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(presentation_timer);
     drop(live_timer);
     drop(browsing_timer);
+    drop(resume_timer);
     drop(library_timer);
     drop(keyboard_timer);
     drop(settings_timer);
@@ -4019,6 +4091,8 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
     )));
     crate::filter_controls::apply(ui, &p.filters);
     ui.set_private_mode(p.private);
+    ui.set_remember_provider(p.remember_provider);
+    apply_recent_provider(ui, p);
     ui.set_performance_mode(p.performance);
     ui.set_reduced_motion(p.reduced_motion);
     ui.set_light_theme(p.light);
@@ -4046,6 +4120,15 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
         ui.set_primary_color(background);
         ui.set_primary_text_color(foreground);
     }
+}
+
+fn apply_recent_provider(ui: &AppWindow, preferences: &storage::Preferences) {
+    let provider = yasomi_engine::providers::registry().into_iter().find(|p| {
+        preferences.remember_provider && p.id == preferences.last_provider
+            && !preferences.hidden.iter().any(|id| id == p.id)
+    });
+    ui.set_recent_provider_id(provider.as_ref().map_or("", |p| p.id).into());
+    ui.set_recent_provider_name(provider.as_ref().map_or("", |p| p.name).into());
 }
 
 fn refresh_summary(context: &Context, downloads: bool) {

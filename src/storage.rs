@@ -11,6 +11,8 @@ pub struct Preferences {
     pub filename_template: String,
     pub download_concurrency: usize,
     pub private: bool,
+    pub remember_provider: bool,
+    pub last_provider: String,
     pub performance: bool,
     pub reduced_motion: bool,
     pub light: bool,
@@ -42,6 +44,8 @@ impl Default for Preferences {
             filename_template: "{provider}-{id}".into(),
             download_concurrency: 2,
             private: false,
+            remember_provider: false,
+            last_provider: String::new(),
             performance: false,
             reduced_motion: false,
             light: false,
@@ -70,6 +74,11 @@ impl Default for Preferences {
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
         let registered = yasomi_engine::providers::registry();
+        if !self.last_provider.is_empty()
+            && (!self.remember_provider || !registered.iter().any(|p| p.id == self.last_provider))
+        {
+            return Err("The recent source must be a registered provider with remembrance enabled".into());
+        }
         for ids in [
             &self.pinned,
             &self.hidden,
@@ -175,6 +184,7 @@ pub fn isolated_run() -> bool {
             "--smoke-test"
                 | "--ux-smoke"
                 | "--account-error-smoke"
+                | "--resume-provider-smoke"
                 | "--live-smoke"
                 | "--presentation-smoke"
                 | "--ui-automation-smoke"
