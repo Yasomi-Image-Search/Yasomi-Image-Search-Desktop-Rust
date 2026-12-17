@@ -109,6 +109,7 @@ export component AppWindow inherits Window {
     callback account-request(string);
     callback filter-account;
     in-out property <bool> show-hidden: false;
+    in-out property <bool> show-external-sources: false;
     in-out property <string> backup-path;
     in-out property <bool> confirm-restore: false;
     in property <[string]> history-items;
@@ -311,8 +312,8 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     padding: 22px; spacing: 20px;
                     VerticalLayout {
-                        Text { text: "One thought. Many perspectives."; color: Theme.text; font-size: 21px; font-weight: 600; }
-                        Text { text: "Search supported sources together with Hybrid Search."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        Text { text: "Search images"; color: Theme.text; font-size: 21px; font-weight: 600; }
+                        Text { text: "Choose a source to search here, without an account."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                     }
                     Action { label: "Explore Hybrid  →"; primary: true; min-width: 170px; activated => { root.navigate(1); } }
                 }
@@ -341,6 +342,7 @@ export component AppWindow inherits Window {
             if page == 0 : HorizontalLayout {
                 ComboBox {enabled:root.preferences-ready; model: ["All sources", "Inspiration", "Illustrations", "GIFs", "Community", "Wallpapers", "Photography", "Open media"]; current-value <=> root.category; selected(value) => { root.filter-providers(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Show hidden sources"; checked <=> root.show-hidden; toggled => { root.filter-providers(); } }
+                CheckBox {enabled:root.preferences-ready; text: "Show website-only sources"; checked <=> root.show-external-sources; toggled => { root.filter-providers(); } }
             }
             if page == 0 && root.remember-provider && !root.private-mode && root.recent-provider-id!="" : Action {
                 label: "Continue with " + root.recent-provider-name;
@@ -365,12 +367,12 @@ export component AppWindow inherits Window {
                                     Text { text: item.name; color: Theme.text; font-size: 17px; font-weight: 600;overflow:elide; }
                                 }
                                 Text { text: item.category; color: Theme.muted; font-size: 11px; }
-                                Text { text: (item.id=="pinterest" && root.pinterest-accounts>0 ? root.pinterest-accounts+" connected · " : "")+item.status + "   →"; color: Theme.light ? #5b21b6 : (item.usable ? #a78bfa : Theme.muted); font-size: 11px; }
+                                Text { text: item.usable ? "Search in Yasomi" : "Website only · " + item.status; color: Theme.light ? #5b21b6 : (item.usable ? #a78bfa : Theme.muted); font-size: 11px; }
                             }
                             TouchArea { enabled:root.preferences-ready;clicked => { root.select-provider(item.id); } }
                             forward-focus: provider-focus;
                             provider-focus := FocusScope { key-pressed(event) => { if root.preferences-ready && (event.text == "\n" || event.text == " ") { root.select-provider(item.id); return accept; } return reject; } }
-                            accessible-role: button; accessible-label: item.name + ", " + item.status+(item.id=="pinterest" && root.pinterest-accounts>0?", connected accounts: "+root.pinterest-accounts:"");
+                            accessible-role: button; accessible-label: item.name + (item.usable ? ", Search in Yasomi" : ", Website only, " + item.status);
                             accessible-id: "provider-" + item.id;
                             accessible-enabled:root.preferences-ready;
                             accessible-action-default => {if root.preferences-ready {root.select-provider(item.id);}}

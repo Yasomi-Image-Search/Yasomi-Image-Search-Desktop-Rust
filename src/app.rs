@@ -338,6 +338,7 @@ impl Context {
             .iter()
             .filter(|v| {
                 (ui.get_show_hidden() || !p.hidden.contains(&v.id))
+                    && (v.search || ui.get_show_external_sources())
                     && (category.is_empty()
                         || category == "All sources"
                         || v.category == category.as_str())
@@ -345,11 +346,13 @@ impl Context {
             .collect();
         providers.sort_by_key(|v| {
             (
+                !v.search,
                 !p.pinned.contains(&v.id),
                 p.order
                     .iter()
                     .position(|id| id == &v.id)
                     .unwrap_or(usize::MAX),
+                v.id != "openverse",
             )
         });
         let cards: Vec<_> = providers
@@ -1442,10 +1445,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             ctx.provider_cards();
             if !provider.search {
-                ctx.status(format!(
-                    "{}: {}. Search is unavailable; open the official website in your browser: {}",
-                    provider.name, provider.status, provider.homepage
-                ));
+                ctx.status(format!("{} search is unavailable in Yasomi.", provider.name));
             }
         }
     });
@@ -2892,6 +2892,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     0 => {
                         assert_eq!(ui.get_page(), 0);
                         assert!(!ui.get_remember_provider());
+                        let shows_pinterest = || {
+                            ui.get_provider_rows().iter().any(|row| {
+                                row.cards.iter().any(|card| card.id == "pinterest")
+                            })
+                        };
+                        assert!(!shows_pinterest());
+                        ui.set_show_external_sources(true);
+                        ctx.provider_cards_now(&ui);
+                        assert!(shows_pinterest());
+                        ui.invoke_select_provider("pinterest".into());
+                        assert!(!ui.get_search_enabled());
+                        ui.invoke_navigate(0);
+                        ui.set_show_external_sources(false);
+                        ctx.provider_cards_now(&ui);
                         ui.set_remember_provider(true);
                         ui.invoke_save_settings();
                         ui.set_preference_save_status("".into());
@@ -4161,6 +4175,7 @@ fn apply_preferences(ui: &AppWindow, p: &storage::Preferences) {
 fn apply_recent_provider(ui: &AppWindow, preferences: &storage::Preferences) {
     let provider = yasomi_engine::providers::registry().into_iter().find(|p| {
         preferences.remember_provider
+            && p.search
             && p.id == preferences.last_provider
             && !preferences.hidden.iter().any(|id| id == p.id)
     });
