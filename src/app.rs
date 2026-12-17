@@ -1445,7 +1445,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             ctx.provider_cards();
             if !provider.search {
-                ctx.status(format!("{} search is unavailable in Yasomi.", provider.name));
+                ctx.status(format!(
+                    "{} search is unavailable in Yasomi.",
+                    provider.name
+                ));
             }
         }
     });
@@ -2893,9 +2896,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         assert_eq!(ui.get_page(), 0);
                         assert!(!ui.get_remember_provider());
                         let shows_pinterest = || {
-                            ui.get_provider_rows().iter().any(|row| {
-                                row.cards.iter().any(|card| card.id == "pinterest")
-                            })
+                            ui.get_provider_rows()
+                                .iter()
+                                .any(|row| row.cards.iter().any(|card| card.id == "pinterest"))
                         };
                         assert!(!shows_pinterest());
                         ui.set_show_external_sources(true);
