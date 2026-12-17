@@ -38,7 +38,7 @@ try {
     Invoke-OwnedControl 'id' 'media-0'
     Invoke-OwnedControl 'id' 'viewer-close'
     Invoke-OwnedControl 'name' 'Discover'
-    Invoke-OwnedControl 'id' 'provider-pinterest'
+    Invoke-OwnedControl 'id' 'provider-openverse'
     Invoke-OwnedControl 'name' 'Settings'
     if (-not $process.WaitForExit(10000)) { throw 'Native accessibility workflow did not exit.' }
     $process.WaitForExit()

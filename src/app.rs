@@ -3158,7 +3158,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     1 if ui.get_show_viewer() => phase.set(2),
                     2 if !ui.get_show_viewer() => phase.set(3),
                     3 if ui.get_page() == 0 => phase.set(4),
-                    4 if ui.get_page() == 7 && ui.get_heading() == "Pinterest" => phase.set(5),
+                    4 if ui.get_page() == 7 && ui.get_heading() == "Openverse" => phase.set(5),
                     5 if ui.get_page() == 6 => {
                         phase.set(6);
                         if let Some(path) = snapshot_argument() {
