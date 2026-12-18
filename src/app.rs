@@ -329,7 +329,7 @@ impl Context {
             context
                 .providers
                 .iter()
-                .filter(|v| v.search && !p.disabled.contains(&v.id))
+                .filter(|v| v.can_join_hybrid() && !p.disabled.contains(&v.id))
                 .count() as i32,
         );
         let category = ui.get_category();
@@ -828,12 +828,11 @@ impl Context {
             .providers
             .iter()
             .filter(|p| {
-                p.search
-                    && (if selected.is_empty() {
-                        !preferences.disabled.contains(&p.id)
-                    } else {
-                        p.id == selected
-                    })
+                if selected.is_empty() {
+                    p.can_join_hybrid() && !preferences.disabled.contains(&p.id)
+                } else {
+                    p.search && p.id == selected
+                }
             })
             .map(|p| (p.id.clone(), 1))
             .collect::<Vec<_>>();
@@ -1436,6 +1435,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 ui.set_result_provider_filter("".into());
                 ui.set_search_enabled(provider.search);
+                ui.set_provider_can_join_hybrid(provider.can_join_hybrid());
                 ui.set_heading(provider.name.clone().into());
                 ui.set_status(format!("{} · {}", provider.category, provider.status).into());
                 ui.set_media_rows(ModelRc::default());
@@ -1546,7 +1546,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let ids = ctx
                     .providers
                     .iter()
-                    .filter(|s| s.search && !p.disabled.contains(&s.id))
+                    .filter(|s| s.can_join_hybrid() && !p.disabled.contains(&s.id))
                     .map(|s| s.id.clone())
                     .collect::<Vec<_>>();
                 if let Err(error) = storage::validate_combination(&name, &ids) {
@@ -1572,7 +1572,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 p.disabled = ctx
                     .providers
                     .iter()
-                    .filter(|s| s.search && !ids.contains(&s.id))
+                    .filter(|s| s.can_join_hybrid() && !ids.contains(&s.id))
                     .map(|s| s.id.clone())
                     .collect();
             }
@@ -1599,8 +1599,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !ctx.require_preferences() {return;}
         let Some(ui)=ctx.ui.upgrade() else {return;};let group=ui.get_hybrid_group().to_string();
         if !["All usable sources","Inspiration","Illustrations","GIFs","Community","Wallpapers","Photography","Open media"].contains(&group.as_str()) {ctx.status("Choose a registered provider category.");return;}
-        let usable=ctx.providers.iter().filter(|p|p.search && (group=="All usable sources" || p.category==group)).map(|p|p.id.clone()).collect::<Vec<_>>();
-        let mut p=ctx.preferences.lock().unwrap();p.disabled.retain(|id|!ctx.providers.iter().any(|v|v.id==*id && v.search));p.disabled.extend(ctx.providers.iter().filter(|v|v.search && !usable.contains(&v.id)).map(|v|v.id.clone()));drop(p);
+        let usable=ctx.providers.iter().filter(|p|p.can_join_hybrid() && (group=="All usable sources" || p.category==group)).map(|p|p.id.clone()).collect::<Vec<_>>();
+        let mut p=ctx.preferences.lock().unwrap();p.disabled.retain(|id|!ctx.providers.iter().any(|v|v.id==*id && v.can_join_hybrid()));p.disabled.extend(ctx.providers.iter().filter(|v|v.can_join_hybrid() && !usable.contains(&v.id)).map(|v|v.id.clone()));drop(p);
         ui.set_enabled_provider_count(usable.len() as i32);
         ctx.persist_preferences();ctx.provider_cards();
         ctx.status(if usable.is_empty() {format!("{group} has no usable native search provider. Its sources remain available from the source directory in their documented access modes.")} else {format!("{} native providers in {group} enabled for the next submitted search.",usable.len())});
@@ -3001,7 +3001,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 assert_eq!(ctx.preferences.lock().unwrap().provider_combinations["Fixture four"].len(),4);
                 ctx.preferences.lock().unwrap().disabled=ctx.providers.iter().map(|p|p.id.clone()).collect();
                 ui.invoke_combination("use".into());
-                assert_eq!(ctx.providers.iter().filter(|p|p.search && !ctx.preferences.lock().unwrap().disabled.contains(&p.id)).count(),4);
+                assert_eq!(ctx.providers.iter().filter(|p|p.can_join_hybrid() && !ctx.preferences.lock().unwrap().disabled.contains(&p.id)).count(),4);
                 ui.set_query("edited without submitting".into());
                 ui.set_safe_only(false);
                 ui.set_blocklist("different criteria".into());
@@ -3071,7 +3071,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             } else if phase.get()==11 && ui.get_combination_names().iter().any(|name|name=="Fixture four") {
                 assert_eq!(ctx.preferences.lock().unwrap().provider_combinations["Fixture four"].len(),4);
                 ui.set_combination_name("Fixture four".into());ui.invoke_combination("use".into());
-                assert_eq!(ctx.providers.iter().filter(|p|p.search && !ctx.preferences.lock().unwrap().disabled.contains(&p.id)).count(),4);
+                assert_eq!(ctx.providers.iter().filter(|p|p.can_join_hybrid() && !ctx.preferences.lock().unwrap().disabled.contains(&p.id)).count(),4);
                 ui.invoke_combination("delete".into());
                 assert!(!ctx.preferences.lock().unwrap().provider_combinations.contains_key("Fixture four"));
                 let _=ui.hide();let _=slint::quit_event_loop();

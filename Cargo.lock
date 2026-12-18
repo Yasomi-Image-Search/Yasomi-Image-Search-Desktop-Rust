@@ -6912,7 +6912,7 @@ dependencies = [
 [[package]]
 name = "yasomi-engine"
 version = "0.1.0"
-source = "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=a22a441418cd8b27371f9e2d1c976ee7eb963c04#a22a441418cd8b27371f9e2d1c976ee7eb963c04"
+source = "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=f4fd07004772087086cad16a0079f4366600c962#f4fd07004772087086cad16a0079f4366600c962"
 dependencies = [
  "futures-util",
  "httpdate",

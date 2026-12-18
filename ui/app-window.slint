@@ -95,6 +95,7 @@ export component AppWindow inherits Window {
     in-out property <bool> provider-hidden: false;
     in-out property <bool> provider-favorite: false;
     in-out property <bool> provider-enabled: true;
+    in-out property <bool> provider-can-join-hybrid: true;
     in-out property <string> auth-service;
     in property <[string]> account-names;
     in-out property <int> account-index: 0;
@@ -337,7 +338,7 @@ export component AppWindow inherits Window {
                 Action { label: root.provider-hidden ? "Show source" : "Hide source"; activated => { root.provider-preference("hide"); } }
             } HorizontalLayout {
                 Action { label: "Move earlier"; activated => { root.provider-preference("earlier"); } }
-                if search-enabled : CheckBox {enabled:root.preferences-ready; text: "Include in Hybrid Search"; checked <=> root.provider-enabled; toggled => { root.provider-preference("enable"); } }
+                if root.provider-can-join-hybrid : CheckBox {enabled:root.preferences-ready; text: "Include in Hybrid Search"; checked <=> root.provider-enabled; toggled => { root.provider-preference("enable"); } }
             } }
             if page == 0 : HorizontalLayout {
                 ComboBox {enabled:root.preferences-ready; model: ["All sources", "Inspiration", "Illustrations", "GIFs", "Community", "Wallpapers", "Photography", "Open media"]; current-value <=> root.category; selected(value) => { root.filter-providers(); } }

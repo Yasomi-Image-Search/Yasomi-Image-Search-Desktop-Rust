@@ -8,6 +8,14 @@ pub struct Provider {
     pub status: String,
     pub homepage: String,
     pub search: bool,
+    #[serde(default)]
+    pub aggregation: String,
+}
+
+impl Provider {
+    pub fn can_join_hybrid(&self) -> bool {
+        self.search && self.aggregation != "indexed_subset"
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
