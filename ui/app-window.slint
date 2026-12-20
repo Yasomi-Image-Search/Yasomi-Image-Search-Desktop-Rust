@@ -492,7 +492,7 @@ export component AppWindow inherits Window {
                                     TouchArea { enabled:root.preferences-ready;clicked => { root.view(item.index); }
                                         pointer-event(event)=>{if event.kind==PointerEventKind.down && event.button==PointerEventButton.right {root.show-media-actions(item.key,item.revision,item.downloadable,item.source-available,self.absolute-position.x - root.absolute-position.x + self.mouse-x,self.absolute-position.y - root.absolute-position.y + self.mouse-y);}}
                                     }
-                                    if item.preview-retryable : Action {label:"Retry preview";height:28px;width:110px;x:(parent.width-self.width)/2;y:parent.height-self.height-6px;activated=>{root.retry-thumbnail(item.key,item.revision);}}
+                                    if item.preview-retryable : Action {label:"Retry preview";height:28px;width:110px;x:(parent.width - self.width)/2;y:parent.height - self.height - 6px;activated=>{root.retry-thumbnail(item.key,item.revision);}}
                                 }
                                 Text { text: item.title; color: Theme.text; font-size: 12px; overflow: elide; }
                                 HorizontalLayout {
