@@ -10,6 +10,8 @@ pub struct Provider {
     pub search: bool,
     #[serde(default)]
     pub aggregation: String,
+    #[serde(default)]
+    pub unrated_archive: bool,
 }
 
 impl Provider {

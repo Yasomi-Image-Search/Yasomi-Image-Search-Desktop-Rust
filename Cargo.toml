@@ -1,13 +1,13 @@
 [package]
 name = "yasomi-desktop"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 build = "build.rs"
 
 [dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-2", "unstable-fontique-012", "accessibility"] }
-yasomi-engine = { git = "https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine", rev = "f4fd07004772087086cad16a0079f4366600c962" }
+yasomi-engine = { git = "https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine", rev = "9d92e29c1461a6cf3254f953d561182948201020" }
 yasomi-installer = { git = "https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Installer", rev = "8a1e0d2edf6d9dca8561940e2f4d07ae426ba818", default-features = false, features = ["updates"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 serde = { version = "1.0.230", features = ["derive"] }

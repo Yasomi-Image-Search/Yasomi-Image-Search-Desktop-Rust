@@ -43,7 +43,7 @@ impl Default for Preferences {
             download_directory: String::new(),
             filename_template: "{provider}-{id}".into(),
             download_concurrency: 2,
-            private: false,
+            private: true,
             remember_provider: false,
             last_provider: String::new(),
             performance: false,

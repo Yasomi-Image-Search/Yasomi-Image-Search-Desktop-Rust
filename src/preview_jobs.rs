@@ -10,6 +10,7 @@ pub struct Ticket {
 pub struct Jobs {
     epoch: u64,
     active: HashMap<String, Ticket>,
+    failed: HashSet<String>,
     pub cancelled: usize,
 }
 impl Jobs {
@@ -17,6 +18,7 @@ impl Jobs {
         self.active.len()
     }
     pub fn retain(&mut self, visible: &HashSet<String>) {
+        self.failed.retain(|key| visible.contains(key));
         let before = self.active.len();
         self.active.retain(|key, ticket| {
             if visible.contains(key) {
@@ -42,6 +44,26 @@ impl Jobs {
         };
         self.active.insert(key.to_owned(), ticket.clone());
         Some(ticket)
+    }
+    pub fn failed_keys(&self) -> &HashSet<String> {
+        &self.failed
+    }
+    pub fn mark_failed(&mut self, key: &str, ticket: &Ticket) -> bool {
+        if self.publish(key, ticket, || {}) {
+            self.failed.insert(key.to_owned());
+            true
+        } else {
+            false
+        }
+    }
+    pub fn retry(&mut self, key: &str) -> bool {
+        if !self.failed.remove(key) {
+            return false;
+        }
+        if let Some(ticket) = self.active.remove(key) {
+            ticket.cancel.cancel();
+        }
+        true
     }
     // Completed and failed jobs remain suppressed until they leave the viewport.
     pub fn publish(&self, key: &str, ticket: &Ticket, publish: impl FnOnce()) -> bool {
@@ -74,6 +96,18 @@ mod tests {
         assert!(jobs.publish("a", &new, || published = true));
         assert!(published);
         assert!(jobs.request("a").is_none());
+    }
+    #[test]
+    fn failed_preview_can_be_retried_without_reusing_its_ticket() {
+        let mut jobs = Jobs::default();
+        let old = jobs.request("preview").unwrap();
+        assert!(jobs.mark_failed("preview", &old));
+        assert!(jobs.failed_keys().contains("preview"));
+        assert!(jobs.retry("preview"));
+        let fresh = jobs.request("preview").unwrap();
+        assert!(!jobs.mark_failed("preview", &old));
+        assert!(!jobs.failed_keys().contains("preview"));
+        assert!(jobs.publish("preview", &fresh, || {}));
     }
     #[test]
     fn obsolete_waiter_releases_without_waiting_for_a_decode_slot() {

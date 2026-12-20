@@ -20,6 +20,7 @@ pub struct Browser {
     pub query: String,
     pub windows: BTreeMap<String, Window>,
     pub safe_only: bool,
+    pub include_unrated_archives: bool,
     pub excluded_tags: Vec<String>,
     epoch: u64,
 }

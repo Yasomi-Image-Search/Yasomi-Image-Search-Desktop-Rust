@@ -6891,7 +6891,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "yasomi-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "directories",
@@ -6912,7 +6912,7 @@ dependencies = [
 [[package]]
 name = "yasomi-engine"
 version = "0.1.0"
-source = "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=f4fd07004772087086cad16a0079f4366600c962#f4fd07004772087086cad16a0079f4366600c962"
+source = "git+https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Engine?rev=9d92e29c1461a6cf3254f953d561182948201020#9d92e29c1461a6cf3254f953d561182948201020"
 dependencies = [
  "futures-util",
  "httpdate",

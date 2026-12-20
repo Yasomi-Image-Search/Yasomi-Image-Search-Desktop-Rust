@@ -355,6 +355,13 @@ impl Context {
                 v.id != "openverse",
             )
         });
+        let home_source = context
+            .providers
+            .iter()
+            .filter(|v| v.search && !v.unrated_archive && !p.hidden.contains(&v.id))
+            .min_by_key(|v| v.id != "openverse");
+        ui.set_home_source_id(home_source.map_or("", |p| p.id.as_str()).into());
+        ui.set_home_source_name(home_source.map_or("", |p| p.name.as_str()).into());
         let cards: Vec<_> = providers
             .into_iter()
             .map(|v| ProviderCard {
@@ -382,7 +389,13 @@ impl Context {
                 )
                 .into(),
                 category: v.category.clone().into(),
-                status: v.status.clone().into(),
+                status: if v.unrated_archive && p.safe_only {
+                    "Unrated results · review before searching".into()
+                } else if v.search {
+                    "Search in Yasomi".into()
+                } else {
+                    v.status.clone().into()
+                },
                 usable: v.search,
             })
             .collect();
@@ -602,7 +615,11 @@ impl Context {
                         .collect();
                     let on_screen:std::collections::HashSet<_>=visible.iter().filter(|p|p.y+p.height>=ui.get_grid_top() && p.y<=ui.get_grid_top()+ui.get_grid_viewport_height()).map(|p|prepared[p.index].media.key()).collect();
                     let pending_keys:std::collections::HashSet<_>=visible.iter().filter(|p|!animation_candidate(&prepared[p.index].media) || on_screen.contains(&prepared[p.index].media.key())).map(|p|prepared[p.index].media.key()).collect();
-                    context.pending_thumbnails.lock().unwrap().retain(&pending_keys);
+                    let failed_previews = {
+                        let mut pending = context.pending_thumbnails.lock().unwrap();
+                        pending.retain(&pending_keys);
+                        pending.failed_keys().clone()
+                    };
                     context.preview_animations.lock().unwrap().retain(&on_screen);
                     let mut cards = Vec::with_capacity(visible.len());
                     let mut previews = Vec::new();
@@ -618,13 +635,16 @@ impl Context {
                         let media = &item.media;
                         let key = media.key();
                         let thumbnail = cache.get(&key).map(Thumbnail::image).unwrap_or_default();
+                        let preview_failed = failed_previews.contains(&key);
                         cards.push(MediaCard {
                             index: item.index as i32,
                             key: key.clone().into(),
                             revision: generation.to_string().into(),
                             downloadable: crate::downloads::download_permitted(media) && media.original_url.is_some(),
                             source_available: public_https(&media.source_url).is_ok(),
-                            loading: !cache.contains_key(&key) && media.preview_url.is_some(),
+                            loading: !cache.contains_key(&key) && media.preview_url.is_some() && !preview_failed,
+                            preview_unavailable: !cache.contains_key(&key) && (preview_failed || media.preview_url.is_none()),
+                            preview_retryable: preview_failed,
                             title: media.title.clone().into(),
                             subtitle: format!(
                                 "{} · {}{}",
@@ -705,7 +725,6 @@ impl Context {
                     .map_err(|e| e.to_string())?
             }
             .await;
-            // Failed thumbnails remain pending for this search to avoid a retry loop.
             if let Ok(((width, height, pixels),frames)) = result {
                 if context.generation.load(Ordering::SeqCst) != generation { return; }
                 let published = context.pending_thumbnails.lock().unwrap().publish(&key, &ticket, || {
@@ -727,6 +746,9 @@ impl Context {
                 );
                 });
                 if published { context.render(generation); }
+            } else if context.generation.load(Ordering::SeqCst) == generation
+                && context.pending_thumbnails.lock().unwrap().mark_failed(&key, &ticket) {
+                context.render(generation);
             }
         });
     }
@@ -824,9 +846,11 @@ impl Context {
         let preferences = self.preferences.lock().unwrap().clone();
         let private = private || preferences.private;
         let selected = self.selected.lock().unwrap().clone();
+        let include_unrated_archives = self.ui.upgrade().is_some_and(|ui| ui.get_include_unrated_archives());
         let providers = self
             .providers
             .iter()
+            .filter(|p| !safe_only || include_unrated_archives || !p.unrated_archive)
             .filter(|p| {
                 if selected.is_empty() {
                     p.can_join_hybrid() && !preferences.disabled.contains(&p.id)
@@ -836,7 +860,7 @@ impl Context {
             })
             .map(|p| (p.id.clone(), 1))
             .collect::<Vec<_>>();
-        *self.browser.lock().unwrap() = crate::browsing::Browser::new(
+        let mut browser = crate::browsing::Browser::new(
             query.clone(),
             safe_only,
             preferences
@@ -847,6 +871,8 @@ impl Context {
                 .map(str::to_owned)
                 .collect(),
         );
+        browser.include_unrated_archives = include_unrated_archives;
+        *self.browser.lock().unwrap() = browser;
         {
             let mut metrics = self.metrics.lock().unwrap();
             metrics.search_started = Some(std::time::Instant::now());
@@ -859,7 +885,11 @@ impl Context {
                 .spawn_blocking(move || storage::history(Some(&query)));
         }
         if providers.is_empty() {
-            self.status("No searchable providers are enabled.");
+            if safe_only && self.providers.iter().any(|p| p.unrated_archive && p.id == selected) {
+                self.status("This archive does not supply ratings. Choose whether to include its unrated results.");
+            } else {
+                self.status("No searchable providers are enabled for these content settings.");
+            }
         }
         self.render(self.generation.load(Ordering::SeqCst));
         self.request_pages(providers);
@@ -896,6 +926,7 @@ impl Context {
         let mut browser = self.browser.lock().unwrap();
         let query = browser.query.clone();
         let safe_only = browser.safe_only;
+        let include_unrated_archives = browser.include_unrated_archives;
         let excluded_tags = browser.excluded_tags.clone();
         let requests = pages
             .into_iter()
@@ -923,6 +954,7 @@ impl Context {
                         let items=(0..60).map(|n|Media {provider:provider.clone(),id:format!("{page}-{n}"),title:format!("{provider} page {page} record {n}"),source_url:format!("https://example.org/{provider}/{page}/{n}"),preview_url:Some(format!("https://example.org/preview/{provider}/{page}/{n}")),..Default::default()}).collect();
                         return Ok((items,Some(page+1)));
                     }
+                    let safe_only = safe_only && !(include_unrated_archives && yasomi_engine::providers::is_unrated_archive(&provider));
                     let response=context.engine.search(yasomi_engine::SearchRequest {protocol_version:1,query,providers:vec![provider.clone()],page,safe_only,excluded_tags},cancel).await.map_err(|e|e.to_string())?;
                     let response=serde_json::from_value::<SearchResponse>(serde_json::to_value(response).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
                     if context.browser.lock().unwrap().owns(&provider,epoch) {
@@ -1436,6 +1468,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_result_provider_filter("".into());
                 ui.set_search_enabled(provider.search);
                 ui.set_provider_can_join_hybrid(provider.can_join_hybrid());
+                ui.set_selected_unrated_archive(provider.unrated_archive);
                 ui.set_heading(provider.name.clone().into());
                 ui.set_status(format!("{} · {}", provider.category, provider.status).into());
                 ui.set_media_rows(ModelRc::default());
@@ -1450,6 +1483,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     provider.name
                 ));
             }
+        }
+    });
+    let ctx = context.clone();
+    ui.on_search_home(move || {
+        if let Some(ui) = ctx.ui.upgrade() {
+            let source = ui.get_home_source_id();
+            let query = ui.get_home_query();
+            if source.is_empty() || query.trim().is_empty() || !ctx.require_preferences() {
+                return;
+            }
+            ui.invoke_select_provider(source);
+            ui.set_query(query);
+            ui.invoke_search();
         }
     });
     let ctx = context.clone();
@@ -1531,6 +1577,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_browse_provider(move |id, action| ctx.browse_provider(&id, &action));
+    let ctx = context.clone();
+    ui.on_retry_thumbnail(move |key, revision| {
+        let generation = ctx.generation.load(Ordering::SeqCst);
+        if revision.as_str() == generation.to_string()
+            && ctx.pending_thumbnails.lock().unwrap().retry(&key)
+        {
+            ctx.render(generation);
+        }
+    });
     let ctx = context.clone();
     ui.on_combination(move |action| {
         if !ctx.require_preferences() {
@@ -2909,6 +2964,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         ui.invoke_navigate(0);
                         ui.set_show_external_sources(false);
                         ctx.provider_cards_now(&ui);
+                        ui.set_private_mode(false);
                         ui.set_remember_provider(true);
                         ui.invoke_save_settings();
                         ui.set_preference_save_status("".into());
@@ -2992,6 +3048,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 drop(p);
                 ui.set_query("committed fixture".into());
                 ui.set_safe_only(true);
+                ui.set_include_unrated_archives(true);
                 ui.invoke_search();
                 phase.set(1);
             } else if phase.get()==1 && !ui.get_busy() && ctx.media.lock().unwrap().len()==240 {
@@ -3334,9 +3391,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if !ctx.startup.is_ready() {
                         return;
                     }
-                    ui.invoke_select_provider("openverse".into());
-                    ui.set_query("moon".into());
-                    ui.invoke_search();
+                    ui.set_private_mode(false);
+                    ui.invoke_save_settings();
+                    ui.set_home_query("moon".into());
+                    ui.invoke_search_home();
                     searching.set(true);
                     return;
                 }

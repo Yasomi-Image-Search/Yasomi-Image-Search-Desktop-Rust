@@ -3,7 +3,7 @@ import { ScrollView } from "components/scroll-view.slint";
 import { Theme } from "design/theme.slint";
 import { Action, GlassPanel } from "components/controls.slint";
 export struct ProviderCard { id: string, badge:string, name: string, category: string, status: string, usable: bool }
-export struct MediaCard { index: int, key:string, revision:string, downloadable:bool, source-available:bool, loading:bool, title: string, subtitle: string, thumbnail: image, favorite: bool, px: float, py: float, card-width: float, card-height: float }
+export struct MediaCard { index: int, key:string, revision:string, downloadable:bool, source-available:bool, loading:bool, preview-unavailable:bool, preview-retryable:bool, title: string, subtitle: string, thumbnail: image, favorite: bool, px: float, py: float, card-width: float, card-height: float }
 export struct ProviderRow { cards: [ProviderCard] }
 export struct MediaRow { cards: [MediaCard] }
 export struct DownloadCard { index:int, title:string, detail:string, progress:float, active:bool, retryable:bool }
@@ -66,6 +66,11 @@ export component AppWindow inherits Window {
     in-out property <string> recent-provider-name;
     in-out property <bool> performance-mode: false;
     in-out property <bool> safe-only: true;
+    in-out property <bool> include-unrated-archives: false;
+    in-out property <bool> selected-unrated-archive: false;
+    in-out property <string> home-query;
+    in-out property <string> home-source-id;
+    in-out property <string> home-source-name;
     in-out property <bool> search-enabled: true;
     in-out property <bool> show-viewer: false;
     callback viewer-visibility-changed;
@@ -97,6 +102,7 @@ export component AppWindow inherits Window {
     in-out property <bool> provider-enabled: true;
     in-out property <bool> provider-can-join-hybrid: true;
     in-out property <string> auth-service;
+    in-out property <bool> show-auth-settings: false;
     in property <[string]> account-names;
     in-out property <int> account-index: 0;
     in-out property <string> account-content: "Connect an account using your trusted, deployed Pinterest OAuth service. Approval and registered redirect URI are required. No confidential secret belongs in this application.";
@@ -197,6 +203,8 @@ export component AppWindow inherits Window {
     callback select-provider(string);
     callback open-provider;
     callback search;
+    callback search-home;
+    callback retry-thumbnail(string, string);
     callback load-more;
     callback view(int);
     callback media-action(string,string,string);
@@ -288,7 +296,7 @@ export component AppWindow inherits Window {
                 Action { label: "Accounts"; primary: page == 5; activated => { root.navigate(5); } }
                 Rectangle { vertical-stretch: 1; }
                 Action { label: "Settings"; primary: page == 6; activated => { root.navigate(6); } }
-                Text { text: "RUST + SLINT\nLocal by design · v0.1.0"; color: Theme.muted; font-size: 10px; height: 44px; }
+                Text { text: "Yasomi 0.1.1"; color: Theme.muted; font-size: 10px; height: 44px; }
             }
         }
         VerticalLayout {
@@ -298,7 +306,8 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 Text { text: root.page == 0 ? "DISCOVER / SOURCES" : "YOUR SPACE / " + root.heading; color: Theme.light ? #5b21b6 : #a78bfa; font-size: 11px; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: root.private-mode ? "●  Private session" : (root.safe-only ? "●  Safe search" : "○  Includes unrated media"); color: Theme.muted; font-size: 11px; }
+                Text { text: root.safe-only ? "Safe search" : "Unrated and mature results allowed"; color: Theme.muted; font-size: 11px; }
+                if root.private-mode : Text { text: " · History off"; color: Theme.muted; font-size: 11px; }
             }
             Text { text: root.heading; color: Theme.text; font-size: root.page == 0 ? 31px : 26px; font-weight: 700; height: root.page == 0 ? 45px : 36px; }
             if root.preferences-failed : HorizontalLayout {
@@ -309,14 +318,11 @@ export component AppWindow inherits Window {
             if !root.preferences-ready && !root.preferences-failed : Image {source:@image-url("../assets/splash.svg");height:110px;image-fit:contain;}
             if root.preference-write-failed : Text {text:root.preference-save-status;color:Theme.focus;wrap:word-wrap;font-size:12px;}
             if page == 0 : GlassPanel {
-                height: 122px;
+                height: 68px;
                 HorizontalLayout {
-                    padding: 22px; spacing: 20px;
-                    VerticalLayout {
-                        Text { text: "Search images"; color: Theme.text; font-size: 21px; font-weight: 600; }
-                        Text { text: "Choose a source to search here, without an account."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                    }
-                    Action { label: "Explore Hybrid  →"; primary: true; min-width: 170px; activated => { root.navigate(1); } }
+                    padding: 12px; spacing: 8px;
+                    if root.home-source-id != "" : LineEdit { enabled: root.preferences-ready; text <=> root.home-query; placeholder-text: "Search " + root.home-source-name; accessible-label: "Search " + root.home-source-name; accepted => { root.search-home(); } }
+                    if root.home-source-id != "" : Action { label: "Search"; primary: true; activated => { root.search-home(); } }
                 }
             }
             if page == 1 || (page == 7 && search-enabled) || page == 2 || page == 8 : HorizontalLayout {
@@ -329,7 +335,8 @@ export component AppWindow inherits Window {
                     for suggestion in root.search-suggestions : Action {label:suggestion;accessibility-label:"Use local history suggestion: "+suggestion;min-width:176px;max-width:176px;height:32px;activated=>{root.select-suggestion(suggestion);}}
                 }
             }
-            if (page == 1 || (page == 7 && search-enabled)) && root.show-search-options : CheckBox {enabled:root.preferences-ready; text: "Safe-rated images only (unrated results are hidden)"; checked <=> root.safe-only; }
+            if (page == 1 || (page == 7 && search-enabled)) && root.show-search-options : CheckBox {enabled:root.preferences-ready; text: "Safe Search (off allows unrated and mature results)"; checked <=> root.safe-only; }
+            if root.safe-only && (page == 1 || (page == 7 && root.selected-unrated-archive)) : CheckBox { enabled: root.preferences-ready; text: "Include unrated archive results"; checked <=> root.include-unrated-archives; }
             if page == 7 && !search-enabled : Action { label: "Open official website ↗"; activated => { root.open-provider(); } }
             if page == 7 : Action {label:root.show-provider-options?"Hide source settings":"Source settings";activated=>{root.show-provider-options=!root.show-provider-options;}}
             if page == 7 && root.show-provider-options : VerticalLayout { spacing: 6px; HorizontalLayout {
@@ -368,12 +375,12 @@ export component AppWindow inherits Window {
                                     Text { text: item.name; color: Theme.text; font-size: 17px; font-weight: 600;overflow:elide; }
                                 }
                                 Text { text: item.category; color: Theme.muted; font-size: 11px; }
-                                Text { text: item.usable ? "Search in Yasomi" : "Website only · " + item.status; color: Theme.light ? #5b21b6 : (item.usable ? #a78bfa : Theme.muted); font-size: 11px; }
+                                Text { text: item.usable ? item.status : "Website only · " + item.status; color: Theme.light ? #5b21b6 : (item.usable ? #a78bfa : Theme.muted); font-size: 11px; }
                             }
                             TouchArea { enabled:root.preferences-ready;clicked => { root.select-provider(item.id); } }
                             forward-focus: provider-focus;
                             provider-focus := FocusScope { key-pressed(event) => { if root.preferences-ready && (event.text == "\n" || event.text == " ") { root.select-provider(item.id); return accept; } return reject; } }
-                            accessible-role: button; accessible-label: item.name + (item.usable ? ", Search in Yasomi" : ", Website only, " + item.status);
+                            accessible-role: button; accessible-label: item.name + (item.usable ? ", " : ", Website only, ") + item.status;
                             accessible-id: "provider-" + item.id;
                             accessible-enabled:root.preferences-ready;
                             accessible-action-default => {if root.preferences-ready {root.select-provider(item.id);}}
@@ -480,10 +487,12 @@ export component AppWindow inherits Window {
                                 Rectangle {
                                     background: #18141f; border-radius: 12px; min-height: 100px; clip: true;
                                     if item.loading : VerticalLayout {padding:12px;Rectangle {background:Theme.hover;border-radius:10px;vertical-stretch:1;}Rectangle {height:8px;width:65%;background:Theme.border;border-radius:4px;}}
+                                    if item.preview-unavailable : Text {text: "Preview unavailable"; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center;}
                                     Image { source: item.thumbnail; image-fit: contain; width: parent.width; height: parent.height; }
                                     TouchArea { enabled:root.preferences-ready;clicked => { root.view(item.index); }
                                         pointer-event(event)=>{if event.kind==PointerEventKind.down && event.button==PointerEventButton.right {root.show-media-actions(item.key,item.revision,item.downloadable,item.source-available,self.absolute-position.x - root.absolute-position.x + self.mouse-x,self.absolute-position.y - root.absolute-position.y + self.mouse-y);}}
                                     }
+                                    if item.preview-retryable : Action {label:"Retry preview";height:28px;width:110px;x:(parent.width-self.width)/2;y:parent.height-self.height-6px;activated=>{root.retry-thumbnail(item.key,item.revision);}}
                                 }
                                 Text { text: item.title; color: Theme.text; font-size: 12px; overflow: elide; }
                                 HorizontalLayout {
@@ -549,10 +558,12 @@ export component AppWindow inherits Window {
                     Image {source:root.account-avatar;width:56px;height:56px;image-fit:contain;}
                     Text {text:root.account-profile;color:Theme.text;wrap:word-wrap;vertical-alignment:center;}
                 }
-                LineEdit {enabled:root.preferences-ready; text <=> root.auth-service; placeholder-text: "Trusted OAuth service: https://auth.your-domain.example"; }
+                if root.auth-service == "" : Text {text: "Pinterest account access is unavailable until an approved service is configured.";color:Theme.muted;wrap:word-wrap;}
+                Action {label:root.show-auth-settings ? "Hide service settings" : "Advanced service settings";activated=>{root.show-auth-settings=!root.show-auth-settings;}}
+                if root.show-auth-settings : LineEdit {enabled:root.preferences-ready; text <=> root.auth-service; placeholder-text: "Trusted authentication service HTTPS URL"; }
                 HorizontalLayout {
-                    Action { label: "Connect Pinterest"; primary: true; enabled:!root.account-busy; activated => { root.save-settings();root.connect-account(); } }
-                    Action { label: root.account-busy?"Cancel account operation":"Cancel connection"; activated => { root.cancel-account(); } }
+                    if root.auth-service != "" : Action { label: "Connect Pinterest"; primary: true; enabled:!root.account-busy; activated => { root.save-settings();root.connect-account(); } }
+                    if root.account-busy : Action { label: "Cancel account operation"; activated => { root.cancel-account(); } }
                 }
                 HorizontalLayout {
                     ComboBox {enabled:root.preferences-ready; model: root.account-names; current-index <=> root.account-index; selected(value) => { root.switch-account(); } }
@@ -597,7 +608,8 @@ export component AppWindow inherits Window {
             }
             if page == 6 : ScrollView { VerticalLayout {
                 spacing: 16px;
-                CheckBox {enabled:root.preferences-ready; text: "Private browsing · do not retain new search history"; checked <=> root.private-mode; toggled => { root.save-settings(); } }
+                CheckBox {enabled:root.preferences-ready; text: "Private search · keep new queries out of local history"; checked <=> root.private-mode; toggled => { root.save-settings(); } }
+                Text {text:"Search terms are sent to the sources you select.";color:Theme.muted;wrap:word-wrap;}
                 CheckBox {enabled:root.preferences-ready; text: "Remember my last source · offer Continue on Home (outside private browsing)"; checked <=> root.remember-provider; toggled => { root.save-settings(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Performance Mode · opaque panels and reduced motion"; checked <=> root.performance-mode; toggled => { root.save-settings(); } }
                 CheckBox {enabled:root.preferences-ready; text: "Reduced motion"; checked <=> root.reduced-motion; toggled => { root.save-settings(); } }
