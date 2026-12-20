@@ -2809,6 +2809,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if !ctx.startup.is_ready() {assert_eq!(ui.get_search_suggestions().row_count(),0);return;}
             match phase.get() {
                 0=>{
+                    ui.set_private_mode(false);
+                    ui.invoke_save_settings();
                     phase.set(1);
                     let worker=ctx.clone();
                     ctx.runtime.spawn(async move {
