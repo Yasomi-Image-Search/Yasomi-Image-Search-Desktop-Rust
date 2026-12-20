@@ -846,7 +846,10 @@ impl Context {
         let preferences = self.preferences.lock().unwrap().clone();
         let private = private || preferences.private;
         let selected = self.selected.lock().unwrap().clone();
-        let include_unrated_archives = self.ui.upgrade().is_some_and(|ui| ui.get_include_unrated_archives());
+        let include_unrated_archives = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.get_include_unrated_archives());
         let providers = self
             .providers
             .iter()
@@ -885,7 +888,12 @@ impl Context {
                 .spawn_blocking(move || storage::history(Some(&query)));
         }
         if providers.is_empty() {
-            if safe_only && self.providers.iter().any(|p| p.unrated_archive && p.id == selected) {
+            if safe_only
+                && self
+                    .providers
+                    .iter()
+                    .any(|p| p.unrated_archive && p.id == selected)
+            {
                 self.status("This archive does not supply ratings. Choose whether to include its unrated results.");
             } else {
                 self.status("No searchable providers are enabled for these content settings.");
