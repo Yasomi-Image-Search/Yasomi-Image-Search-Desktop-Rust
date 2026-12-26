@@ -373,6 +373,17 @@ fn set_cover_in(db: &Connection, name: &str, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn constraint_error(error: rusqlite::Error, message: &str) -> String {
+    if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
+        message.into()
+    } else {
+        error.to_string()
+    }
+}
+fn duplicate_collection(error: rusqlite::Error) -> String {
+    constraint_error(error, "A collection with this name already exists")
+}
+
 pub fn add_to_collection(name: &str, media: &Media) -> Result<(), String> {
     if !metadata_permitted(&media.provider) {
         return Err("This provider prohibits local media persistence".into());
@@ -431,7 +442,7 @@ pub fn rename_collection(old: &str, new: &str) -> Result<(), String> {
             "UPDATE collections SET name=?2 WHERE name=?1",
             params![old, new.trim()],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(duplicate_collection)?;
     if count == 0 {
         return Err("Collection not found".into());
     }
@@ -564,7 +575,7 @@ pub fn create_collection(name: &str) -> Result<(), String> {
     let mut db = connection()?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
     tx.execute("INSERT INTO collections(name) VALUES(?1)", [name])
-        .map_err(|e| e.to_string())?;
+        .map_err(duplicate_collection)?;
     export_from(&tx)?;
     tx.commit().map_err(|e| e.to_string())
 }
@@ -841,7 +852,7 @@ fn insert_media(db: &Connection, collection: Option<&str>, media: &Media) -> Res
             params![media.key(), raw],
         )
     }
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| constraint_error(e, "Create this collection before adding images to it"))?;
     Ok(())
 }
 pub fn search_history(query: &str) -> Result<Vec<String>, String> {
@@ -1430,6 +1441,19 @@ mod tests {
         p.accent = "#8B5CF6".into();
         p.download_concurrency = 0;
         assert!(p.validate().is_err());
+    }
+    #[test]
+    fn collection_name_errors_are_readable() {
+        let db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        assert!(
+            insert_media(&db, Some("Missing"), &public_media("a"))
+                .unwrap_err()
+                .starts_with("Create this collection")
+        );
+        let insert = || db.execute("INSERT INTO collections(name) VALUES('Sky')", []);
+        insert().unwrap();
+        assert!(duplicate_collection(insert().unwrap_err()).contains("already exists"));
     }
     #[test]
     fn newer_database_is_never_downgraded() {

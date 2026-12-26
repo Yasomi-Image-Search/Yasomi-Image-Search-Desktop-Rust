@@ -1434,6 +1434,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ctx.media.lock().unwrap().clear();
             ctx.render(ctx.generation.load(Ordering::SeqCst));
         }
+        // These pages open unfiltered, so do not leave the last search in their filter box.
+        if (page == 2 || page == 9)
+            && let Some(ui) = ctx.ui.upgrade()
+        {
+            ui.set_query("".into());
+        }
         if page == 2 {
             load_favorites(&ctx, String::new());
         }
@@ -1897,6 +1903,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
     let ctx = context.clone();
     ui.on_reset_settings(move || {
+        if !ctx.require_preferences() {
+            return;
+        }
         let p = storage::Preferences::default();
         *ctx.preferences.lock().unwrap() = p.clone();
         if let Some(ui) = ctx.ui.upgrade() {
@@ -2095,8 +2104,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             "hide" => toggle(&mut p.hidden, &selected),
             "enable" => toggle(&mut p.disabled, &selected),
             "earlier" => {
-                if p.order.is_empty() {
-                    p.order = ctx.providers.iter().map(|p| p.id.clone()).collect();
+                // A saved order can predate providers added by an update.
+                for provider in ctx.providers.iter() {
+                    if !p.order.contains(&provider.id) {
+                        p.order.push(provider.id.clone());
+                    }
                 }
                 if let Some(index) = p.order.iter().position(|id| id == &selected)
                     && index > 0
@@ -4151,12 +4163,17 @@ fn save_snapshot(ui: &AppWindow, path: &std::path::Path) -> Result<(), Box<dyn s
 fn load_favorites(context: &Context, filter: String) {
     let ctx = context.clone();
     let generation = ctx.generation.load(Ordering::SeqCst);
+    *ctx.current_query.lock().unwrap() = filter.clone();
     ctx.media.lock().unwrap().clear();
     ctx.render(generation);
     context.runtime.spawn(async move {
+        let query = filter.clone();
         match tokio::task::spawn_blocking(move || storage::favorites(&filter)).await {
             Ok(Ok(media)) => {
-                if ctx.generation.load(Ordering::SeqCst) != generation {
+                // A slower read for an earlier filter must not replace newer results.
+                if ctx.generation.load(Ordering::SeqCst) != generation
+                    || *ctx.current_query.lock().unwrap() != query
+                {
                     return;
                 }
                 *ctx.media.lock().unwrap() = media;
