@@ -305,10 +305,14 @@ fn safe_part(value: &str) -> String {
     if s.is_empty() { "image".into() } else { s }
 }
 fn filename(media: &Media, template: &str, extension: &str) -> Result<String, String> {
-    let name = template
+    let mut name = template
         .replace("{provider}", &safe_part(&media.provider))
         .replace("{id}", &safe_part(&media.id))
         .replace("{title}", &safe_part(&media.title));
+    // The Engine limit is 180 bytes; one CJK title alone can use all of it.
+    while name.len() + 1 + extension.len() > 180 {
+        name.pop();
+    }
     let name = format!("{name}.{extension}");
     yasomi_engine::download::safe_filename(&name).map_err(|e| e.to_string())?;
     Ok(name)
@@ -738,6 +742,17 @@ mod tests {
         assert!(!name.contains('/'));
         assert!(!name.contains('\\'));
         assert!(filename(&m, "../../escape", "png").is_err());
+    }
+    #[test]
+    fn long_multibyte_titles_fit_the_filename_limit() {
+        let m = Media {
+            provider: "met".into(),
+            id: "1".into(),
+            title: "浮".repeat(60),
+            ..Default::default()
+        };
+        let name = filename(&m, "{provider}-{title}", "webp").unwrap();
+        assert!(name.starts_with("met-浮") && name.ends_with("浮.webp"));
     }
     #[tokio::test]
     async fn cancellation_never_creates_a_destination() {
