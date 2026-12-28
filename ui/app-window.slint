@@ -390,7 +390,7 @@ export component AppWindow inherits Window {
             }
             if (page == 1 || (page == 7 && root.search-enabled)) && !root.private-mode && root.search-suggestions.length > 0 : ScrollView {height:48px;content-height:36px;content-width:max(self.visible-width,root.search-suggestions.length * 184px);
                 HorizontalLayout {spacing:8px;alignment:start;
-                    for suggestion in root.search-suggestions : Action {label:suggestion;accessibility-label:"Use local history suggestion: "+suggestion;min-width:176px;max-width:176px;activated=>{root.select-suggestion(suggestion);}}
+                    for suggestion in root.search-suggestions : Action {label:suggestion;accessibility-label:"Use local history suggestion: "+suggestion;min-width:64px;max-width:176px;activated=>{root.select-suggestion(suggestion);}}
                 }
             }
             if root.safe-only && (page == 1 || (page == 7 && root.selected-unrated-archive)) : HorizontalLayout { alignment: start; Toggle { enabled: root.preferences-ready; text: "Include unrated archive results"; checked <=> root.include-unrated-archives; } }
@@ -477,7 +477,7 @@ export component AppWindow inherits Window {
                 }
                 if root.shows-panel : Rectangle {
                     x: parent.width - self.width; width: min(340px, parent.width); height: parent.height;
-                    background: Theme.light ? Theme.surface : Theme.elevated; border-radius: Theme.radius;
+                    background: Theme.surface; border-radius: Theme.radius;
                     border-width: 1px; border-color: Theme.border;
                     TouchArea { scroll-event(event) => { return accept; } }
                     HorizontalLayout { padding: 14px; padding-right: 4px;
@@ -552,10 +552,10 @@ export component AppWindow inherits Window {
                 Action { label: "Open collection"; activated => { root.open-collection(root.collection-name); } }
             }
             if page == 3 : HorizontalLayout { spacing: 8px;
+                Field {icon: @image-url("icons/search.svg");enabled:root.preferences-ready;text <=> root.collection-filter;placeholder-text:"Find collections by name…";accessible-label:"Find collections by name";edited=>{root.filter-collections();}}
                 Field {enabled:root.preferences-ready; text <=> root.new-collection-name; placeholder-text: "New name for selected collection"; }
                 Action { label: "Rename"; activated => { root.rename-collection(root.collection-name,root.new-collection-name); } }
             }
-            if page == 3 : Field {icon: @image-url("icons/search.svg");enabled:root.preferences-ready;text <=> root.collection-filter;placeholder-text:"Find collections by name…";accessible-label:"Find collections by name";edited=>{root.filter-collections();}}
             if page == 3 : ScrollView { VerticalLayout { spacing: 10px; alignment: start;
                 if root.collection-cards.length == 0 : Text { text: "Save inspiration locally. Collections and favorites stay on this device."; color: Theme.muted; wrap: word-wrap; }
                 for card in root.collection-cards : GlassPanel { height:96px; clip: true;

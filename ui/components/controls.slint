@@ -45,6 +45,8 @@ export component Action inherits Pressable {
     min-width: max(64px, content.preferred-width);
     background: primary ? (self.hovered ? Theme.primary.brighter(0.15) : Theme.primary) : (self.hovered ? Theme.hover : Theme.elevated);
     content := HorizontalLayout {
+        // Without an icon the text fills the button, so a long label can be shortened.
+        alignment: root.icon.width > 0 ? center : stretch;
         padding-left: 14px; padding-right: 14px; spacing: 8px;
         if root.icon.width > 0 : VerticalLayout { alignment: center; Icon { size: 18px; source: root.icon; colorize: root.primary ? Theme.primary-text : Theme.text; } }
         Text { text: root.label; color: root.primary ? Theme.primary-text : Theme.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; accessible-role: none; }
