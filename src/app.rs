@@ -1,6 +1,6 @@
 use crate::{
     AppWindow, MediaCard, ProviderCard, ProviderRow, SectionHeader,
-    models::{Media, Provider, SearchResponse, public_https},
+    models::{Media, Provider, SearchResponse, public_https, website_url},
     storage,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -338,7 +338,7 @@ impl Context {
             .iter()
             .filter(|v| {
                 (ui.get_show_hidden() || !p.hidden.contains(&v.id))
-                    && (v.search || ui.get_show_external_sources())
+                    && (v.search || v.id == "pinterest" || ui.get_show_external_sources())
                     && (category.is_empty()
                         || category == "All sources"
                         || v.category == category.as_str())
@@ -393,6 +393,8 @@ impl Context {
                     "Unrated results · review before searching".into()
                 } else if v.search {
                     "Search in Yasomi".into()
+                } else if v.id == "pinterest" {
+                    "Search opens in your browser".into()
                 } else {
                     v.status.clone().into()
                 },
@@ -1491,7 +1493,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_busy(false);
             }
             ctx.provider_cards();
-            if !provider.search {
+            if provider.id == "pinterest" {
+                ctx.status("Pinterest results open in your browser.");
+            } else if !provider.search {
                 ctx.status(format!(
                     "{} search is unavailable in Yasomi.",
                     provider.name
@@ -1516,7 +1520,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_open_provider(move || {
         let selected = ctx.selected.lock().unwrap().clone();
         if let Some(provider) = ctx.providers.iter().find(|p| p.id == selected) {
-            match public_https(&provider.homepage) {
+            let query = ctx
+                .ui
+                .upgrade()
+                .map(|ui| ui.get_query().to_string())
+                .unwrap_or_default();
+            match website_url(&provider.id, &provider.homepage, &query) {
                 Ok(url) => {
                     let ctx = ctx.clone();
                     ctx.clone().runtime.spawn_blocking(move || {
@@ -2972,15 +2981,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     0 => {
                         assert_eq!(ui.get_page(), 0);
                         assert!(!ui.get_remember_provider());
-                        let shows_pinterest = || {
+                        let shows = |id: &str| {
                             ui.get_provider_rows()
                                 .iter()
-                                .any(|row| row.cards.iter().any(|card| card.id == "pinterest"))
+                                .any(|row| row.cards.iter().any(|card| card.id == id))
                         };
-                        assert!(!shows_pinterest());
+                        assert!(shows("pinterest"));
+                        assert!(!shows("tumblr"));
                         ui.set_show_external_sources(true);
                         ctx.provider_cards_now(&ui);
-                        assert!(shows_pinterest());
+                        assert!(shows("tumblr"));
                         ui.invoke_select_provider("pinterest".into());
                         assert!(!ui.get_search_enabled());
                         ui.invoke_navigate(0);

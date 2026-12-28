@@ -337,7 +337,13 @@ export component AppWindow inherits Window {
             }
             if (page == 1 || (page == 7 && search-enabled)) && root.show-search-options : CheckBox {enabled:root.preferences-ready; text: "Safe Search (off allows unrated and mature results)"; checked <=> root.safe-only; }
             if root.safe-only && (page == 1 || (page == 7 && root.selected-unrated-archive)) : CheckBox { enabled: root.preferences-ready; text: "Include unrated archive results"; checked <=> root.include-unrated-archives; }
-            if page == 7 && !search-enabled : Action { label: "Open official website ↗"; activated => { root.open-provider(); } }
+            if page == 7 && root.selected-provider-id == "pinterest" : HorizontalLayout {
+                spacing: 10px; height: 44px;
+                LineEdit {enabled:root.preferences-ready; text <=> root.query; placeholder-text: "Search Pinterest…"; accepted => { root.open-provider(); } }
+                Action { label: "Search Pinterest ↗"; primary: true; activated => { root.open-provider(); } }
+            }
+            if page == 7 && root.selected-provider-id == "pinterest" : Text {text: "Opens in your browser; no Yasomi account setup is needed. Yasomi's Safe Search and blocked tags do not apply on Pinterest.";color:Theme.muted;wrap:word-wrap;}
+            if page == 7 && !search-enabled && root.selected-provider-id != "pinterest" : Action { label: "Open official website ↗"; activated => { root.open-provider(); } }
             if page == 7 : Action {label:root.show-provider-options?"Hide source settings":"Source settings";activated=>{root.show-provider-options=!root.show-provider-options;}}
             if page == 7 && root.show-provider-options : VerticalLayout { spacing: 6px; HorizontalLayout {
                 Action { label: root.provider-pinned ? "Unpin" : "Pin source"; activated => { root.provider-preference("pin"); } }

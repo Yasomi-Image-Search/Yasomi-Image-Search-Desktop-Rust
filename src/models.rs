@@ -76,9 +76,34 @@ pub fn public_https(value: &str) -> Result<url::Url, String> {
     }
 }
 
+/// Pinterest has no accountless search API, so its own results page opens instead.
+pub fn website_url(id: &str, homepage: &str, query: &str) -> Result<url::Url, String> {
+    let mut url = public_https(homepage)?;
+    let query = query.trim();
+    if id == "pinterest" && !query.is_empty() {
+        url.set_path("/search/pins/");
+        url.query_pairs_mut().append_pair("q", query);
+    }
+    Ok(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pinterest_searches_open_its_results_page() {
+        let open = |id: &str, query: &str| {
+            website_url(id, "https://www.pinterest.com", query)
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            open("pinterest", " blue moon&x=1 "),
+            "https://www.pinterest.com/search/pins/?q=blue+moon%26x%3D1"
+        );
+        assert_eq!(open("pinterest", " "), "https://www.pinterest.com/");
+        assert_eq!(open("tumblr", "moon"), "https://www.pinterest.com/");
+    }
     #[test]
     fn refuses_unsafe_external_links() {
         for value in [
