@@ -1,0 +1,24 @@
+name: Refresh dependency lock
+on:
+  push:
+    paths:
+      - Cargo.toml
+      - .github/workflows/lock-refresh.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: rustup toolchain install stable --profile minimal
+      # Adds or removes only what Cargo.toml requires; other locked versions stay.
+      - run: cargo update --workspace
+      - run: git diff --binary -- Cargo.lock > lock.patch
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: native-desktop-lock
+          path: |
+            lock.patch
+            Cargo.lock

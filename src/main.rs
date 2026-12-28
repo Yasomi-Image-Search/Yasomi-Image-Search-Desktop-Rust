@@ -19,6 +19,8 @@ mod layout;
 mod media_details;
 mod models;
 mod motion;
+#[cfg(windows)]
+mod pinterest;
 mod post_images;
 mod presentation;
 mod preview_animation;

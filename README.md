@@ -16,7 +16,7 @@ cargo build --locked --release
 
 The engine is pinned to a tested Git revision. A sibling checkout is optional; [.cargo/config.example.toml](.cargo/config.example.toml) documents a temporary local override. Do not commit machine-specific paths. The executable is `target/release/yasomi-desktop` (`.exe` on Windows). Intermediate binaries belong here; final packages belong exclusively to the [Installer repository](https://github.com/Yasomi-Image-Search/Yasomi-Image-Search-Installer).
 
-Set `SLINT_BACKEND=winit-software` for CPU rendering or `SLINT_BACKEND=winit-femtovg` for GPU rendering. The interface contains no WebView, browser runtime, JavaScript frontend or remote script execution.
+Set `SLINT_BACKEND=winit-software` for CPU rendering or `SLINT_BACKEND=winit-femtovg` for GPU rendering. The interface contains no JavaScript frontend. One screen is a web view: on Windows, Pinterest search shows Pinterest's own page through the system's WebView2 in a private session, so its cookies and sign-in are not kept. Linux opens that page in the default browser.
 
 The executable embeds Noto Sans with its [OFL license](assets/fonts/OFL.txt) to work on systems without installed fonts. Preserve the font notice when packaging. Additional script coverage can use system fonts. Native accessibility support is compiled in; custom controls expose labels, activation actions and visible keyboard focus. `tools/accessibility-smoke.ps1` exercises actual Windows UI Automation against only the app it launches.
 

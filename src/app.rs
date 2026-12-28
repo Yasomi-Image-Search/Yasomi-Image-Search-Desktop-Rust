@@ -1,6 +1,6 @@
 use crate::{
     AppWindow, MediaCard, ProviderCard, ProviderRow, SectionHeader,
-    models::{Media, Provider, SearchResponse, public_https},
+    models::{Media, Provider, SearchResponse, public_https, website_url},
     storage,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -338,7 +338,7 @@ impl Context {
             .iter()
             .filter(|v| {
                 (ui.get_show_hidden() || !p.hidden.contains(&v.id))
-                    && (v.search || ui.get_show_external_sources())
+                    && (v.search || v.id == "pinterest" || ui.get_show_external_sources())
                     && (category.is_empty()
                         || category == "All sources"
                         || v.category == category.as_str())
@@ -393,6 +393,12 @@ impl Context {
                     "Unrated results · review before searching".into()
                 } else if v.search {
                     "Search in Yasomi".into()
+                } else if v.id == "pinterest" {
+                    if cfg!(windows) {
+                        "Search opens inside Yasomi".into()
+                    } else {
+                        "Search opens in your browser".into()
+                    }
                 } else {
                     v.status.clone().into()
                 },
@@ -1491,7 +1497,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_busy(false);
             }
             ctx.provider_cards();
-            if !provider.search {
+            if provider.id == "pinterest" {
+                ctx.status("Pinterest results open in your browser.");
+            } else if !provider.search {
                 ctx.status(format!(
                     "{} search is unavailable in Yasomi.",
                     provider.name
@@ -1512,12 +1520,40 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ui.invoke_search();
         }
     });
+    #[cfg(windows)]
+    {
+        ui.set_web_in_app(true);
+        ui.on_web_back(crate::pinterest::back);
+        ui.on_web_closed(crate::pinterest::close);
+        let page = ui.as_weak();
+        ui.on_web_resized(move || {
+            if let Some(ui) = page.upgrade() {
+                crate::pinterest::resize(&ui);
+            }
+        });
+    }
     let ctx = context.clone();
     ui.on_open_provider(move || {
         let selected = ctx.selected.lock().unwrap().clone();
         if let Some(provider) = ctx.providers.iter().find(|p| p.id == selected) {
-            match public_https(&provider.homepage) {
+            let query = ctx
+                .ui
+                .upgrade()
+                .map(|ui| ui.get_query().to_string())
+                .unwrap_or_default();
+            match website_url(&provider.id, &provider.homepage, &query) {
                 Ok(url) => {
+                    #[cfg(windows)]
+                    if provider.id == "pinterest"
+                        && let Some(ui) = ctx.ui.upgrade()
+                    {
+                        match crate::pinterest::open(&ui, url.as_str()) {
+                            Ok(()) => return,
+                            Err(error) => ctx.status(format!(
+                                "Could not show Pinterest inside Yasomi, so it opens in your browser: {error}"
+                            )),
+                        }
+                    }
                     let ctx = ctx.clone();
                     ctx.clone().runtime.spawn_blocking(move || {
                         if let Err(error) = open::that(url.as_str()) {
@@ -2972,15 +3008,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     0 => {
                         assert_eq!(ui.get_page(), 0);
                         assert!(!ui.get_remember_provider());
-                        let shows_pinterest = || {
+                        let shows = |id: &str| {
                             ui.get_provider_rows()
                                 .iter()
-                                .any(|row| row.cards.iter().any(|card| card.id == "pinterest"))
+                                .any(|row| row.cards.iter().any(|card| card.id == id))
                         };
-                        assert!(!shows_pinterest());
+                        assert!(shows("pinterest"));
+                        assert!(!shows("tumblr"));
                         ui.set_show_external_sources(true);
                         ctx.provider_cards_now(&ui);
-                        assert!(shows_pinterest());
+                        assert!(shows("tumblr"));
                         ui.invoke_select_provider("pinterest".into());
                         assert!(!ui.get_search_enabled());
                         ui.invoke_navigate(0);
@@ -3202,6 +3239,38 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             let _ = slint::quit_event_loop();
                         });
                     });
+                }
+            },
+        );
+    }
+    #[cfg(windows)]
+    if std::env::args().any(|arg| arg == "--web-smoke") {
+        let page = ui.as_weak();
+        let started = std::time::Instant::now();
+        let loaded = std::cell::Cell::new(None::<std::time::Instant>);
+        presentation_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let Some(ui) = page.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(45),
+                    "The embedded page did not load"
+                );
+                if !ui.get_show_web() {
+                    crate::pinterest::open(&ui, "https://example.com/").expect("embedded page");
+                } else if ui.get_web_host() == "example.com" {
+                    // Stay open long enough for the launcher to capture the real window.
+                    let since = loaded.get().unwrap_or_else(std::time::Instant::now);
+                    loaded.set(Some(since));
+                    if since.elapsed() > Duration::from_secs(5) {
+                        ui.invoke_close_web();
+                        assert!(!ui.get_show_web());
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
                 }
             },
         );
@@ -4053,6 +4122,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     ui.run()?;
+    #[cfg(windows)]
+    crate::pinterest::close();
     if let Some(observation) = render_observation {
         observation.save()?;
     }
