@@ -1079,6 +1079,8 @@ impl Context {
                 }
             }
             ui.set_viewer_key(media.key().into());
+            ui.set_viewer_index(index as i32);
+            ui.set_viewer_favorite(opening.favorites.lock().unwrap().contains(&media.key()));
             ui.set_creator_available(crate::media_details::creator_url(&media).is_some());
             ui.set_viewer_source_available(!media.source_url.is_empty());
             ui.set_viewer_download_allowed(
@@ -1369,7 +1371,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     context.hydrate_preferences();
-    ui.set_license_text(format!("Yasomi: GPL-3.0-or-later. Slint distribution uses GPLv3. Dependency SBOM and notices accompany release bundles.\n\n{}\n\nNoto Sans font: SIL Open Font License 1.1\n{}",include_str!("../LICENSE"),include_str!("../assets/fonts/OFL.txt")).into());
+    ui.set_license_text(format!("Yasomi: GPL-3.0-or-later. Slint distribution uses GPLv3. Dependency SBOM and notices accompany release bundles.\n\n{}\n\nNoto Sans font: SIL Open Font License 1.1\n{}\n\nMaterial Icons by Google: Apache License 2.0\n{}",include_str!("../LICENSE"),include_str!("../assets/fonts/OFL.txt"),include_str!("../LICENSES/Material-Icons-Apache-2.0.txt")).into());
     let ctx = context.clone();
     ui.on_export_diagnostics(move || {
         if !ctx.require_preferences() {return;}
@@ -1498,7 +1500,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             ctx.provider_cards();
             if provider.id == "pinterest" {
-                ctx.status("Pinterest results open in your browser.");
+                ctx.status(if cfg!(windows) {
+                    "Pinterest results open inside Yasomi."
+                } else {
+                    "Pinterest results open in your browser."
+                });
             } else if !provider.search {
                 ctx.status(format!(
                     "{} search is unavailable in Yasomi.",
@@ -1826,10 +1832,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(Ok(saved)) => {
                     if saved {
-                        ctx.favorites.lock().unwrap().insert(key);
+                        ctx.favorites.lock().unwrap().insert(key.clone());
                     } else {
                         ctx.favorites.lock().unwrap().remove(&key);
                     }
+                    let _ = ctx.ui.upgrade_in_event_loop(move |ui| {
+                        if ui.get_viewer_key() == key.as_str() {
+                            ui.set_viewer_favorite(saved);
+                        }
+                    });
                     ctx.status(if saved {
                         "Added to local favorites"
                     } else {

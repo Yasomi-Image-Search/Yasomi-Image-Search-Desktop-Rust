@@ -10,16 +10,16 @@ component ScrollRail inherits Rectangle {
     property <length> travel: max(1px,track - thumb-size);
     visible: maximum > 0px;
     border-radius: 6px;
-    border-width:keys.has-focus?2px:1px;
-    border-color:keys.has-focus?Theme.focus:Theme.border;
-    background: Theme.surface;
+    border-width:keys.has-focus?2px:0px;
+    border-color:Theme.focus;
+    background: transparent;
     Rectangle {
-        x: root.horizontal ? -root.value/max(1px,root.maximum)*root.travel : 2px;
-        y: root.horizontal ? 2px : -root.value/max(1px,root.maximum)*root.travel;
-        width: root.horizontal ? root.thumb-size : parent.width - 4px;
-        height: root.horizontal ? parent.height - 4px : root.thumb-size;
-        border-radius: 5px;
-        background: touch.pressed || touch.has-hover ? Theme.focus : (Theme.light ? #7c3aed : #a78bfa);
+        x: root.horizontal ? -root.value/max(1px,root.maximum)*root.travel : 3px;
+        y: root.horizontal ? 3px : -root.value/max(1px,root.maximum)*root.travel;
+        width: root.horizontal ? root.thumb-size : parent.width - 6px;
+        height: root.horizontal ? parent.height - 6px : root.thumb-size;
+        border-radius: 3px;
+        background: touch.pressed || touch.has-hover ? Theme.focus : Theme.muted.with-alpha(0.55);
         animate background {duration:Theme.performance?0ms:100ms;}
     }
     touch := TouchArea {
@@ -55,6 +55,7 @@ export component ScrollView {
     min-width:50px;min-height:36px;
     horizontal-stretch:1;vertical-stretch:1;
     flick := Flickable {
+        x:0px;y:0px;
         width:parent.width - 12px;height:parent.height - 12px;
         mouse-drag-pan-enabled:false;
         @children
