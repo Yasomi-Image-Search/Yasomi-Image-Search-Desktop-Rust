@@ -43,7 +43,7 @@ export component Action inherits Pressable {
     in property <image> icon;
     height: 36px;
     min-width: max(64px, content.preferred-width);
-    background: primary ? (hovered ? Theme.primary.brighter(0.15) : Theme.primary) : (hovered ? Theme.hover : Theme.elevated);
+    background: primary ? (self.hovered ? Theme.primary.brighter(0.15) : Theme.primary) : (self.hovered ? Theme.hover : Theme.elevated);
     content := HorizontalLayout {
         padding-left: 14px; padding-right: 14px; spacing: 8px;
         if root.icon.width > 0 : VerticalLayout { alignment: center; Icon { size: 18px; source: root.icon; colorize: root.primary ? Theme.primary-text : Theme.text; } }
@@ -57,7 +57,7 @@ export component IconButton inherits Pressable {
     // Light icons on a dark backing, for buttons drawn over pictures.
     in property <bool> on-image: false;
     width: 36px; height: 36px;
-    background: on-image ? (hovered ? #000000e6 : #00000099) : (hovered || selected ? Theme.hover : transparent);
+    background: on-image ? (self.hovered ? #000000e6 : #00000099) : (self.hovered || selected ? Theme.hover : transparent);
     Icon { source: root.icon; colorize: root.on-image ? #ffffff : (root.selected ? Theme.focus : Theme.text); }
     Tooltip {
         Rectangle {
@@ -72,7 +72,7 @@ export component NavItem inherits Pressable {
     in property <bool> selected: false;
     in property <bool> expanded: false;
     height: 42px;
-    background: selected ? Theme.elevated : (hovered ? Theme.surface : transparent);
+    background: selected ? Theme.elevated : (self.hovered ? Theme.surface : transparent);
     if root.selected : Rectangle { x: 0px; width: 3px; height: 20px; border-radius: 1.5px; background: Theme.accent; }
     HorizontalLayout {
         padding-left: 14px; padding-right: 10px; spacing: 14px;
