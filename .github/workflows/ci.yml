@@ -205,6 +205,10 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: desktop
         run: powershell.exe -NoProfile -File tools/accessibility-smoke.ps1 -Executable target/release/yasomi-desktop.exe
+      - name: Pinterest page embedded in the app window (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: ./tools/run-native-smoke.ps1 -Mode web-smoke -Snapshot docs/screenshots/ci-web.png
       - name: Native independent paging, retries, combinations and scrolling (Windows)
         if: runner.os == 'Windows'
         working-directory: desktop
@@ -348,6 +352,7 @@ jobs:
             desktop/docs/screenshots/ci-corrupt-store*.png
             desktop/docs/screenshots/ci-future-store*.png
             desktop/docs/screenshots/ci-offline.png
+            desktop/docs/screenshots/ci-web.png
             desktop/docs/screenshots/ci-ux*.png
             desktop/docs/screenshots/ci-account-errors*.png
             desktop/docs/screenshots/accessibility-settings.png

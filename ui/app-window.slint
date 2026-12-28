@@ -202,6 +202,14 @@ export component AppWindow inherits Window {
     callback navigate(int);
     callback select-provider(string);
     callback open-provider;
+    in property <bool> web-in-app:false;
+    in-out property <bool> show-web:false;
+    in-out property <string> web-host;
+    out property <length> web-top:56px;
+    callback web-back;
+    callback web-closed;
+    callback web-resized;
+    public function close-web() {root.show-web=false;root.web-host="";root.web-closed();root.focus-keyboard();}
     callback search;
     callback search-home;
     callback retry-thumbnail(string, string);
@@ -264,19 +272,19 @@ export component AppWindow inherits Window {
     forward-focus:keyboard-scope;
     public function focus-keyboard() {keyboard-scope.focus();}
     keyboard-scope := FocusScope {width:root.width;height:root.height;focus-on-tab-navigation:false;focus-on-click:false;
-        KeyBinding {keys:@keys(F1);activated=>{root.show-shortcuts=true;}}
-        KeyBinding {keys:@keys(Escape);enabled:root.show-shortcuts || root.show-licenses || root.show-viewer || root.show-metadata-filters;activated=>{
-            if root.show-shortcuts {root.show-shortcuts=false;} else if root.show-licenses {root.show-licenses=false;} else if root.show-viewer {root.close-viewer();} else {root.show-metadata-filters=false;}root.focus-keyboard();
+        KeyBinding {keys:@keys(F1);enabled:!root.show-web;activated=>{root.show-shortcuts=true;}}
+        KeyBinding {keys:@keys(Escape);enabled:root.show-web || root.show-shortcuts || root.show-licenses || root.show-viewer || root.show-metadata-filters;activated=>{
+            if root.show-web {root.close-web();} else if root.show-shortcuts {root.show-shortcuts=false;} else if root.show-licenses {root.show-licenses=false;} else if root.show-viewer {root.close-viewer();} else {root.show-metadata-filters=false;}root.focus-keyboard();
         }}
-        KeyBinding {keys:@keys(Control + "1");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts;activated=>{root.navigate(0);}}
-        KeyBinding {keys:@keys(Control + "2");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts;activated=>{root.navigate(1);}}
-        KeyBinding {keys:@keys(Control + "3");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts;activated=>{root.navigate(2);}}
-        KeyBinding {keys:@keys(Control + "4");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts;activated=>{root.navigate(6);}}
+        KeyBinding {keys:@keys(Control + "1");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts && !root.show-web;activated=>{root.navigate(0);}}
+        KeyBinding {keys:@keys(Control + "2");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts && !root.show-web;activated=>{root.navigate(1);}}
+        KeyBinding {keys:@keys(Control + "3");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts && !root.show-web;activated=>{root.navigate(2);}}
+        KeyBinding {keys:@keys(Control + "4");enabled:root.preferences-ready && !root.show-licenses && !root.show-shortcuts && !root.show-web;activated=>{root.navigate(6);}}
         KeyBinding {keys:@keys(LeftArrow);enabled:root.preferences-ready && root.show-viewer && !TextInputInterface.text-input-focused;activated=>{root.next-media(-1);}}
         KeyBinding {keys:@keys(RightArrow);enabled:root.preferences-ready && root.show-viewer && !TextInputInterface.text-input-focused;activated=>{root.next-media(1);}}
         KeyBinding {keys:@keys(F11);enabled:root.preferences-ready && root.show-viewer;activated=>{root.toggle-fullscreen();}}
     HorizontalLayout {
-        visible:!root.show-viewer && !root.show-licenses && !root.show-shortcuts;
+        visible:!root.show-viewer && !root.show-licenses && !root.show-shortcuts && !root.show-web;
         spacing: 0px;
         Rectangle {
             width: 190px; background: Theme.light ? #e9e3f0 : #080808;
@@ -340,9 +348,9 @@ export component AppWindow inherits Window {
             if page == 7 && root.selected-provider-id == "pinterest" : HorizontalLayout {
                 spacing: 10px; height: 44px;
                 LineEdit {enabled:root.preferences-ready; text <=> root.query; placeholder-text: "Search Pinterest…"; accepted => { root.open-provider(); } }
-                Action { label: "Search Pinterest ↗"; primary: true; activated => { root.open-provider(); } }
+                Action { label: root.web-in-app ? "Search Pinterest" : "Search Pinterest ↗"; primary: true; activated => { root.open-provider(); } }
             }
-            if page == 7 && root.selected-provider-id == "pinterest" : Text {text: "Opens in your browser; no Yasomi account setup is needed. Yasomi's Safe Search and blocked tags do not apply on Pinterest.";color:Theme.muted;wrap:word-wrap;}
+            if page == 7 && root.selected-provider-id == "pinterest" : Text {text: (root.web-in-app ? "Shows Pinterest's own page inside Yasomi" : "Opens in your browser") + "; no Yasomi account setup is needed. Yasomi's Safe Search and blocked tags do not apply on Pinterest.";color:Theme.muted;wrap:word-wrap;}
             if page == 7 && !search-enabled && root.selected-provider-id != "pinterest" : Action { label: "Open official website ↗"; activated => { root.open-provider(); } }
             if page == 7 : Action {label:root.show-provider-options?"Hide source settings":"Source settings";activated=>{root.show-provider-options=!root.show-provider-options;}}
             if page == 7 && root.show-provider-options : VerticalLayout { spacing: 6px; HorizontalLayout {
@@ -746,6 +754,15 @@ export component AppWindow inherits Window {
             if root.page == 8 : Action {label:"Remove from this collection";activated=>{root.remove-collection-item(root.viewer-key);}}
         }
     }
+    }
+    if root.show-web : Rectangle {background:Theme.background;
+        changed width => {root.web-resized();}
+        changed height => {root.web-resized();}
+        HorizontalLayout {height:root.web-top;y:0px;padding:8px;spacing:8px;
+            Action {label:"← Back";activated=>{root.web-back();}}
+            Text {text:root.web-host == "" ? "Loading…" : root.web-host;color:Theme.muted;vertical-alignment:center;overflow:elide;horizontal-stretch:1;}
+            Action {label:"Close Pinterest";min-width:130px;activated=>{root.close-web();}}
+        }
     }
     if root.show-licenses : Rectangle {background:Theme.background;
         VerticalLayout {padding:24px;spacing:12px;

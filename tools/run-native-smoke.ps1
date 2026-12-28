@@ -1,6 +1,6 @@
 param(
     [string]$Executable = 'target/release/yasomi-desktop.exe',
-    [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke','keyboard-smoke','shutdown-smoke','offline-smoke','corrupt-store-smoke','future-store-smoke','ux-smoke','account-error-smoke','resume-provider-smoke')][string]$Mode = 'smoke-test',
+    [ValidateSet('smoke-test','presentation-smoke','live-smoke','startup-smoke','browsing-smoke','library-smoke','settings-smoke','keyboard-smoke','shutdown-smoke','offline-smoke','corrupt-store-smoke','future-store-smoke','ux-smoke','account-error-smoke','resume-provider-smoke','web-smoke')][string]$Mode = 'smoke-test',
     [ValidateSet('winit-software','winit-femtovg','platform-default')][string]$Renderer = 'winit-software',
     [string]$Snapshot,
     [string]$Metrics,
@@ -82,6 +82,22 @@ public static class NativeMenuProbe {
             Start-Sleep -Milliseconds 100
         } while ([DateTime]::UtcNow -lt $deadline)
         if (-not $activated) { throw 'Owned native context-menu popup was not found.' }
+    }
+    if ($Mode -eq 'web-smoke') {
+        # The page is a separate native surface, so only a desktop capture shows it.
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $process = Start-Process -FilePath (Resolve-Path -LiteralPath $Executable).Path -ArgumentList $nativeArguments -RedirectStandardError $errorLog -PassThru
+        $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $deadline = [DateTime]::UtcNow.AddSeconds(60)
+        while (-not $process.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+            $bitmap = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $graphics.Dispose()
+            if ($Snapshot -and -not $process.HasExited) { $bitmap.Save((Join-Path (Get-Location) $Snapshot)) }
+            $bitmap.Dispose()
+            Start-Sleep -Milliseconds 700
+        }
     }
     if ($null -eq $process) { $process = & $launchNative }
     $limit = if ($Mode -eq 'shutdown-smoke') { 12000 } elseif ($Mode -eq 'offline-smoke') { 75000 } else { 60000 }

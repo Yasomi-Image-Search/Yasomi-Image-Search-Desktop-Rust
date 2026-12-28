@@ -394,7 +394,11 @@ impl Context {
                 } else if v.search {
                     "Search in Yasomi".into()
                 } else if v.id == "pinterest" {
-                    "Search opens in your browser".into()
+                    if cfg!(windows) {
+                        "Search opens inside Yasomi".into()
+                    } else {
+                        "Search opens in your browser".into()
+                    }
                 } else {
                     v.status.clone().into()
                 },
@@ -1516,6 +1520,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ui.invoke_search();
         }
     });
+    #[cfg(windows)]
+    {
+        ui.set_web_in_app(true);
+        ui.on_web_back(crate::pinterest::back);
+        ui.on_web_closed(crate::pinterest::close);
+        let page = ui.as_weak();
+        ui.on_web_resized(move || {
+            if let Some(ui) = page.upgrade() {
+                crate::pinterest::resize(&ui);
+            }
+        });
+    }
     let ctx = context.clone();
     ui.on_open_provider(move || {
         let selected = ctx.selected.lock().unwrap().clone();
@@ -1527,6 +1543,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_default();
             match website_url(&provider.id, &provider.homepage, &query) {
                 Ok(url) => {
+                    #[cfg(windows)]
+                    if provider.id == "pinterest"
+                        && let Some(ui) = ctx.ui.upgrade()
+                    {
+                        match crate::pinterest::open(&ui, url.as_str()) {
+                            Ok(()) => return,
+                            Err(error) => ctx.status(format!(
+                                "Could not show Pinterest inside Yasomi, so it opens in your browser: {error}"
+                            )),
+                        }
+                    }
                     let ctx = ctx.clone();
                     ctx.clone().runtime.spawn_blocking(move || {
                         if let Err(error) = open::that(url.as_str()) {
@@ -3216,6 +3243,38 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         );
     }
+    #[cfg(windows)]
+    if std::env::args().any(|arg| arg == "--web-smoke") {
+        let page = ui.as_weak();
+        let started = std::time::Instant::now();
+        let loaded = std::cell::Cell::new(None::<std::time::Instant>);
+        presentation_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                let Some(ui) = page.upgrade() else {
+                    return;
+                };
+                assert!(
+                    started.elapsed() < Duration::from_secs(45),
+                    "The embedded page did not load"
+                );
+                if !ui.get_show_web() {
+                    crate::pinterest::open(&ui, "https://example.com/").expect("embedded page");
+                } else if ui.get_web_host() == "example.com" {
+                    // Stay open long enough for the launcher to capture the real window.
+                    let since = loaded.get().unwrap_or_else(std::time::Instant::now);
+                    loaded.set(Some(since));
+                    if since.elapsed() > Duration::from_secs(5) {
+                        ui.invoke_close_web();
+                        assert!(!ui.get_show_web());
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+            },
+        );
+    }
     if std::env::args().any(|arg| arg == "--ui-automation-smoke") {
         let ctx = context.clone();
         let started = std::time::Instant::now();
@@ -4063,6 +4122,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     ui.run()?;
+    #[cfg(windows)]
+    crate::pinterest::close();
     if let Some(observation) = render_observation {
         observation.save()?;
     }
