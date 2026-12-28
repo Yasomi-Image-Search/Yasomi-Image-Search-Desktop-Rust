@@ -2426,11 +2426,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             assert_eq!(ui.get_columns(), 2);
                             ui.invoke_navigate(0);
                             assert_eq!(ui.get_page(), 0);
-                            if let Some(path) = snapshot_argument() {
-                                save_snapshot(&ui, &path).expect("native smoke snapshot");
-                            }
-                            let _ = ui.hide();
-                            let _ = slint::quit_event_loop();
+                            // Let the new page fade in, or the picture shows an empty one.
+                            slint::Timer::single_shot(Duration::from_millis(400), move || {
+                                if let Some(ui) = weak.upgrade() {
+                                    if let Some(path) = snapshot_argument() {
+                                        save_snapshot(&ui, &path).expect("native smoke snapshot");
+                                    }
+                                    let _ = ui.hide();
+                                    let _ = slint::quit_event_loop();
+                                }
+                            });
                         }
                     });
                 }
