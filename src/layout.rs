@@ -32,7 +32,7 @@ pub fn masonry(items: &[Media], width: f32, columns: usize) -> (Vec<Placement>, 
             (Some(w), Some(h)) if w > 0. && h > 0. => (w / h) as f32,
             _ => 1.2,
         };
-        let height = (card_width / ratio).clamp(120., 420.) + 84.;
+        let height = (card_width / ratio).clamp(120., 420.);
         placements.push(Placement {
             index,
             x: column as f32 * (card_width + gap),
